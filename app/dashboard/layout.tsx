@@ -4,45 +4,110 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import { fmt } from "@/lib/data";
+import Logo from "@/components/Logo";
+
+const ICONS: Record<string, React.ReactNode> = {
+  overview: (<path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />),
+  buy: (<path strokeLinecap="round" strokeLinejoin="round" d="M12 9v6m3-3H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" />),
+  numbers: (<path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />),
+  wallet: (<path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />),
+  api: (<path strokeLinecap="round" strokeLinejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5" />),
+  referrals: (<path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18L9 11.25l4.306 4.307a11.95 11.95 0 015.814-5.519l2.74-1.22m0 0l-5.94-2.28m5.94 2.28l-2.28 5.941" />),
+  settings: (<><path strokeLinecap="round" strokeLinejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z" /><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></>),
+};
+
 const NAV = [
-  { href: "/dashboard", label: "Overview", icon: "◈" },
-  { href: "/dashboard/buy", label: "Buy Number", icon: "+" },
-  { href: "/dashboard/numbers", label: "My Numbers", icon: "☎" },
-  { href: "/dashboard/wallet", label: "Wallet", icon: "$" },
-  { href: "/dashboard/api", label: "API Access", icon: "</>" },
-  { href: "/dashboard/referrals", label: "Referrals", icon: "↗" },
-  { href: "/dashboard/settings", label: "Settings", icon: "⚙" },
+  { href: "/dashboard", label: "Overview", icon: "overview" },
+  { href: "/dashboard/buy", label: "Buy Number", icon: "buy" },
+  { href: "/dashboard/numbers", label: "My Numbers", icon: "numbers" },
+  { href: "/dashboard/wallet", label: "Wallet", icon: "wallet" },
+  { href: "/dashboard/api", label: "API Access", icon: "api" },
+  { href: "/dashboard/referrals", label: "Referrals", icon: "referrals" },
+  { href: "/dashboard/settings", label: "Settings", icon: "settings" },
 ];
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, balance, logout, notify, ready } = useStore();
   const pathname = usePathname(); const router = useRouter(); const [open, setOpen] = useState(false);
   useEffect(() => { if (ready && !user) router.replace("/login"); }, [user, ready, router]);
-  if (!ready || !user) return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading dashboard…</div>;
+  if (!ready || !user) return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas">
+      <span className="h-10 w-10 animate-spin rounded-full border-[3px] border-slate-200 border-t-indigo-600" />
+      <p className="text-sm font-medium text-slate-500">Loading dashboard…</p>
+    </div>
+  );
+  const current = NAV.find(n => n.href === pathname);
   const sidebar = (
-    <div className="flex h-full flex-col bg-slate-950 text-slate-300">
-      <Link href="/" className="flex items-center gap-2 px-5 py-4"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-lg font-bold text-white">N</span><span className="text-lg font-extrabold text-white">NEXT<span className="text-indigo-400">PVA</span></span></Link>
-      <div className="mx-4 rounded-xl bg-slate-900 p-3"><p className="text-xs text-slate-400">Wallet balance</p><p className="text-xl font-bold text-white">{fmt(balance)}</p><Link href="/dashboard/wallet" className="mt-2 block rounded-lg bg-indigo-600 py-1.5 text-center text-sm font-semibold text-white hover:bg-indigo-500">+ Top up</Link></div>
-      <nav className="mt-4 flex-1 space-y-1 px-3">
-        {NAV.map(n => <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${pathname === n.href ? "bg-indigo-600 text-white" : "hover:bg-slate-800 hover:text-white"}`}><span className="w-5 text-center">{n.icon}</span>{n.label}</Link>)}
+    <div className="relative flex h-full flex-col overflow-hidden bg-[#0a0f1e] text-slate-300">
+      <div className="pointer-events-none absolute -top-20 right-0 h-48 w-48 rounded-full bg-indigo-600/25 blur-[80px]" />
+      <div className="relative px-5 pb-2 pt-5"><Logo dark /></div>
+      <div className="relative mx-4 mt-4 rounded-2xl bg-gradient-to-br from-indigo-600 to-indigo-800 p-4 text-white shadow-lg shadow-indigo-950/40">
+        <p className="text-xs font-medium text-indigo-200">Wallet balance</p>
+        <p className="mt-1 font-display text-2xl font-bold tracking-tight">{fmt(balance)}</p>
+        <Link href="/dashboard/wallet" className="mt-3 flex items-center justify-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25">
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+          Top up
+        </Link>
+      </div>
+      <p className="relative mt-6 px-6 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Menu</p>
+      <nav className="relative mt-2 flex-1 space-y-1 px-3">
+        {NAV.map(n => {
+          const active = pathname === n.href;
+          return (
+            <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${active ? "bg-indigo-600 text-white shadow-lg shadow-indigo-950/40" : "text-slate-400 hover:bg-white/5 hover:text-white"}`}>
+              <svg className={`h-5 w-5 shrink-0 ${active ? "text-white" : "text-slate-500 group-hover:text-slate-300"}`} fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">{ICONS[n.icon]}</svg>
+              {n.label}
+              {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-white" />}
+            </Link>
+          );
+        })}
       </nav>
-      <div className="border-t border-slate-800 p-4 text-xs text-slate-500">Demo build — codes are simulated.<br />No real SMS provider connected.</div>
+      <div className="relative border-t border-white/10 p-4">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600 font-display text-sm font-bold text-white">{user.name.charAt(0).toUpperCase()}</span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-white">{user.name}</p>
+            <p className="truncate text-xs text-slate-500">{user.email}</p>
+          </div>
+        </div>
+        <p className="mt-3 text-[11px] leading-5 text-slate-500">Demo build — codes are simulated. No real SMS provider connected.</p>
+      </div>
     </div>
   );
   return (
-    <div className="flex min-h-screen bg-slate-100">
-      <aside className="hidden w-64 shrink-0 lg:block">{sidebar}</aside>
-      {open && <div className="fixed inset-0 z-50 lg:hidden"><div className="absolute inset-0 bg-black/50" onClick={() => setOpen(false)} /><aside className="absolute left-0 top-0 h-full w-64">{sidebar}</aside></div>}
+    <div className="flex min-h-screen bg-canvas">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block">{sidebar}</aside>
+      {open && <div className="fixed inset-0 z-50 lg:hidden"><div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={() => setOpen(false)} /><aside className="absolute left-0 top-0 h-full w-72 shadow-2xl">{sidebar}</aside></div>}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3"><button onClick={() => setOpen(true)} className="rounded-lg border border-slate-200 px-3 py-1.5 lg:hidden">☰ Menu</button><span className="font-semibold">{NAV.find(n => n.href === pathname)?.label || "Dashboard"}</span></div>
-          <div className="flex items-center gap-3">
-            <span className="hidden rounded-full bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-700 sm:block">{fmt(balance)}</span>
-            <Link href="/dashboard/settings" className="flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1.5 text-sm font-medium hover:bg-slate-50"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">{user.name.charAt(0).toUpperCase()}</span><span className="hidden sm:block">{user.name}</span></Link>
-            <button onClick={() => { logout(); router.push("/"); }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium hover:bg-slate-50">Log out</button>
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <button onClick={() => setOpen(true)} className="btn-outline !px-3 !py-2 lg:hidden" aria-label="Open menu">
+              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" /></svg>
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-base font-bold tracking-tight text-slate-900 sm:text-lg">{current?.label || "Dashboard"}</h1>
+              <p className="hidden text-xs text-slate-400 sm:block">Dashboard / {current?.label || "Overview"}</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <span className="hidden items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm sm:inline-flex">
+              <svg className="h-3.5 w-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" /></svg>
+              {fmt(balance)}
+            </span>
+            <Link href="/dashboard/settings" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1.5 pl-1.5 pr-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">{user.name.charAt(0).toUpperCase()}</span>
+              <span className="hidden max-w-28 truncate md:block">{user.name}</span>
+            </Link>
+            <button onClick={() => { logout(); router.push("/"); }} className="btn-outline !px-3 !py-2">Log out</button>
           </div>
         </header>
-        {notify && <div className="slide-up mx-4 mt-4 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white sm:mx-6">{notify}</div>}
-        <main className="flex-1 p-4 sm:p-6">{children}</main>
+        {notify && (
+          <div className="fade-up mx-4 mt-4 flex items-center gap-2.5 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-medium text-white shadow-md sm:mx-6 lg:mx-8">
+            <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+            {notify}
+          </div>
+        )}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );

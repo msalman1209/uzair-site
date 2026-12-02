@@ -14,67 +14,124 @@ const FAQS = [
   { q: "Can I reuse a number?", a: "Standard activation numbers are single-use for one verification. For longer-term use, check the Real Sim rental numbers in your dashboard — one number stays yours for days." },
 ];
 
+const SERVER_ICONS: Record<string, React.ReactNode> = {
+  "real-sim": (<svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" /></svg>),
+  "api": (<svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5" /></svg>),
+  "area-code": (<svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" /></svg>),
+  "global": (<svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418" /></svg>),
+};
+
 export default function Home() {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [demoCode, setDemoCode] = useState("483 920");
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen bg-white">
       <SiteHeader />
+
       {/* Hero */}
-      <section className="bg-slate-950 text-white">
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 lg:grid-cols-2 lg:py-24">
-          <div>
-            <p className="inline-flex items-center gap-2 rounded-full border border-slate-700 px-3 py-1 text-xs font-medium text-emerald-300"><span className="live-dot h-2 w-2 rounded-full bg-emerald-400" /> Thousands of verifications completed every week</p>
-            <h1 className="mt-5 text-4xl font-extrabold leading-tight sm:text-5xl">VoIP and Non-VoIP numbers. <span className="text-indigo-400">Verified in seconds.</span></h1>
-            <p className="mt-4 max-w-lg text-lg text-slate-300">One account, four servers, thousands of numbers. Buy a number and the SMS code lands right on your screen. Share it, transfer it, reuse it, or pull it into your own tools with its API link.</p>
-            <p className="mt-3 text-sm text-slate-400">Prices are final. <strong className="text-white">Fees are shown before you confirm</strong>, never added after.</p>
-            <div className="mt-7 flex flex-wrap gap-3">
-              <Link href="/dashboard/buy" className="rounded-lg bg-indigo-600 px-6 py-3 font-semibold hover:bg-indigo-500">Buy a number</Link>
-              <button onClick={() => setDemoCode(String(Math.floor(100000 + Math.random() * 899999)).replace(/(\d{3})(\d{3})/, "$1 $2"))} className="rounded-lg border border-slate-600 px-6 py-3 font-semibold hover:bg-slate-800">Demo preview — new code</button>
+      <section className="relative overflow-hidden bg-slate-950 text-white">
+        <div className="bg-grid-dark pointer-events-none absolute inset-0" />
+        <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-[42rem] -translate-x-1/2 rounded-full bg-indigo-600/25 blur-[120px]" />
+        <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 py-16 sm:px-6 lg:grid-cols-2 lg:py-24">
+          <div className="fade-up">
+            <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-emerald-300 backdrop-blur">
+              <span className="live-dot h-2 w-2 rounded-full bg-emerald-400" /> Thousands of verifications completed every week
+            </p>
+            <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
+              VoIP and Non-VoIP numbers. <span className="bg-gradient-to-r from-indigo-400 to-violet-400 bg-clip-text text-transparent">Verified in seconds.</span>
+            </h1>
+            <p className="mt-5 max-w-lg text-lg leading-7 text-slate-300">One account, four servers, thousands of numbers. Buy a number and the SMS code lands right on your screen. Share it, transfer it, reuse it, or pull it into your own tools with its API link.</p>
+            <p className="mt-4 flex items-center gap-2 text-sm text-slate-400">
+              <svg className="h-4 w-4 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+              Prices are final. <strong className="font-semibold text-white">Fees are shown before you confirm</strong>, never added after.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Link href="/dashboard/buy" className="btn-primary !px-6 !py-3 !text-base shadow-glow">Buy a number
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
+              </Link>
+              <button onClick={() => setDemoCode(String(Math.floor(100000 + Math.random() * 899999)).replace(/(\d{3})(\d{3})/, "$1 $2"))} className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-6 py-3 text-base font-semibold text-white backdrop-blur transition hover:bg-white/10">Demo preview — new code</button>
             </div>
-            <div className="mt-8 flex gap-6 text-sm text-slate-400"><span><strong className="text-white">1,000+</strong> services</span><span><strong className="text-white">200+</strong> countries</span><span><strong className="text-white">From $0.10</strong> per number</span></div>
+            <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3">
+              {[{ v: "1,000+", l: "services" }, { v: "200+", l: "countries" }, { v: "From $0.10", l: "per number" }].map(s => (
+                <div key={s.l}><p className="font-display text-xl font-bold text-white">{s.v}</p><p className="text-xs font-medium uppercase tracking-wider text-slate-500">{s.l}</p></div>
+              ))}
+            </div>
           </div>
+
           {/* Phone mockup */}
-          <div className="slide-up mx-auto w-full max-w-sm rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
-            <div className="flex items-center justify-between text-xs text-slate-400"><span>API Server · United States</span><span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-300">$0.10</span></div>
-            <p className="mt-6 text-xs uppercase tracking-wider text-slate-400">Your number</p>
-            <p className="mt-1 text-2xl font-bold tracking-wide">+1 267 791 6580</p>
-            <p className="mt-5 text-xs uppercase tracking-wider text-slate-400">SMS code</p>
-            <p className="mt-1 text-4xl font-extrabold tracking-[0.2em] text-emerald-400">{demoCode}</p>
-            <p className="mt-3 flex items-center gap-2 text-sm text-emerald-300"><span className="live-dot h-2 w-2 rounded-full bg-emerald-400" /> Code received · 6 seconds after buying</p>
-            <Link href="/register" className="mt-6 block rounded-lg bg-indigo-600 py-3 text-center font-semibold hover:bg-indigo-500">Create a free account</Link>
-            <p className="mt-2 text-center text-xs text-slate-500">Email only — no ID documents.</p>
+          <div className="fade-up mx-auto w-full max-w-sm [animation-delay:120ms]">
+            <div className="float-y rounded-[2rem] border border-white/10 bg-gradient-to-b from-slate-900 to-slate-900/80 p-5 shadow-2xl shadow-black/60 ring-1 ring-white/5">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1.5"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-400" /> API Server · United States</span>
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-300">$0.10</span>
+              </div>
+              <div className="mt-7 rounded-2xl bg-white/[0.04] p-4 ring-1 ring-white/10">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Your number</p>
+                <p className="mt-1 font-mono text-[1.4rem] font-bold tracking-wide text-white">+1 267 791 6580</p>
+              </div>
+              <div className="mt-4 rounded-2xl bg-emerald-500/[0.07] p-4 ring-1 ring-emerald-500/20">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">SMS code</p>
+                <p className="mt-1 font-mono text-4xl font-extrabold tracking-[0.18em] text-emerald-400">{demoCode}</p>
+                <p className="mt-2.5 flex items-center gap-2 text-sm font-medium text-emerald-300"><span className="live-dot h-2 w-2 rounded-full bg-emerald-400" /> Code received · 6 seconds after buying</p>
+              </div>
+              <Link href="/register" className="btn-primary mt-5 w-full !py-3">Create a free account</Link>
+              <p className="mt-3 text-center text-xs text-slate-500">Email only — no ID documents.</p>
+            </div>
           </div>
         </div>
       </section>
 
       {/* Live activity */}
-      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
-        <h2 className="text-2xl font-bold">Codes are landing</h2>
-        <p className="text-sm text-slate-500">Sample activity, shown exactly as it appears in the dashboard — numbers partly hidden.</p>
-        <div className="mt-5 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="eyebrow">Live activity</p>
+            <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Codes are landing</h2>
+            <p className="mt-1 text-sm text-slate-500">Sample activity, shown exactly as it appears in the dashboard — numbers partly hidden.</p>
+          </div>
+          <span className="badge-emerald"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live feed</span>
+        </div>
+        <div className="card mt-6 overflow-hidden">
           {ACTIVITY.map((a, i) => (
-            <div key={i} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
-              <span className="w-24 text-slate-400">{a.time}</span><span className="font-semibold">{a.service}</span><span className="font-mono text-slate-600">{a.number}</span><span className="rounded bg-emerald-50 px-2 py-1 font-mono font-bold text-emerald-700">{a.code}</span><span className="text-slate-500">{a.server}</span>
+            <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-100 px-4 py-3.5 text-sm last:border-0 hover:bg-slate-50/70 sm:px-5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-50 font-display text-xs font-bold text-indigo-700">{a.service.charAt(0)}</span>
+              <span className="w-24 shrink-0 text-xs text-slate-400">{a.time}</span>
+              <span className="font-semibold text-slate-900">{a.service}</span>
+              <span className="font-mono text-[13px] text-slate-600">{a.number}</span>
+              <span className="ml-auto rounded-lg bg-emerald-50 px-2.5 py-1 font-mono text-[13px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{a.code}</span>
+              <span className="hidden w-44 text-right text-xs text-slate-500 lg:block">{a.server}</span>
             </div>
           ))}
         </div>
       </section>
 
       {/* Servers */}
-      <section id="servers" className="bg-slate-50 py-14">
+      <section id="servers" className="bg-canvas py-16 sm:py-20">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <h2 className="text-3xl font-bold">Our own 4 servers, side by side</h2>
-          <p className="mt-2 text-slate-500">Every number comes from our own four servers. One wallet and one search covers all of them.</p>
-          <div className="mt-8 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+          <p className="eyebrow">Four servers · One wallet</p>
+          <h2 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Our own 4 servers, side by side</h2>
+          <p className="mt-3 max-w-2xl text-slate-500">Every number comes from our own four servers. One wallet and one search covers all of them.</p>
+          <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
             {SERVERS.map(s => (
-              <div key={s.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700">{s.badge}</span>
-                <h3 className="mt-3 text-xl font-bold">{s.name}</h3><p className="text-sm font-medium text-slate-500">{s.tag}</p>
-                <p className="mt-2 text-sm text-slate-600">{s.desc}</p>
-                <ul className="mt-3 space-y-1 text-sm text-slate-600">{s.features.map(f => <li key={f}>✓ {f}</li>)}</ul>
-                <p className="mt-3 text-xs text-slate-400">{s.validity} · {s.refundable ? "Refundable if no code" : "Non-refundable"}</p>
-                <Link href="/dashboard/buy" className="mt-4 block rounded-lg bg-slate-900 py-2 text-center text-sm font-semibold text-white hover:bg-slate-700">Buy on {s.name}</Link>
+              <div key={s.id} className={`card card-hover relative flex flex-col p-6 ${s.id === "api" ? "ring-2 ring-indigo-600/70" : ""}`}>
+                {s.id === "api" && <span className="absolute -top-3 left-5 rounded-full bg-indigo-600 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-white shadow-md">Most popular</span>}
+                <div className="flex items-center justify-between">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-600/10">{SERVER_ICONS[s.id]}</span>
+                  <span className="badge-indigo">{s.badge}</span>
+                </div>
+                <h3 className="mt-4 font-display text-xl font-bold tracking-tight">{s.name}</h3>
+                <p className="text-sm font-medium text-slate-500">{s.tag}</p>
+                <p className="mt-2.5 flex-1 text-sm leading-6 text-slate-600">{s.desc}</p>
+                <ul className="mt-4 space-y-2 text-sm text-slate-600">
+                  {s.features.map(f => (
+                    <li key={f} className="flex gap-2">
+                      <svg className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>
+                      {f}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-400">{s.validity} · {s.refundable ? "Refundable if no code" : "Non-refundable"}</p>
+                <Link href="/dashboard/buy" className="btn-dark mt-4 w-full">Buy on {s.name}</Link>
               </div>
             ))}
           </div>
@@ -82,37 +139,77 @@ export default function Home() {
       </section>
 
       {/* How */}
-      <section id="how" className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
-        <h2 className="text-3xl font-bold">Three steps, thirty seconds</h2><p className="mt-2 text-slate-500">Top up once, then every number is a few clicks away.</p>
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
+      <section id="how" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20">
+        <p className="eyebrow">How it works</p>
+        <h2 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Three steps, thirty seconds</h2>
+        <p className="mt-3 text-slate-500">Top up once, then every number is a few clicks away.</p>
+        <div className="relative mt-10 grid gap-5 md:grid-cols-3">
+          <div className="absolute left-0 right-0 top-5 hidden border-t-2 border-dashed border-slate-200 md:block" aria-hidden />
           {[{ n: 1, t: "Add balance", d: "Top up your wallet with USDT. The price you see is the price you pay, and fees are shown before you confirm." }, { n: 2, t: "Pick a service", d: "One search spans all four servers with live prices and stock. Choose, pay from balance, done." }, { n: 3, t: "Read the code", d: "The code appears on the number's card, or through your API link, inside your own tool." }].map(s => (
-            <div key={s.n} className="rounded-2xl border border-slate-200 p-6"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-lg font-bold text-white">{s.n}</span><h3 className="mt-4 text-lg font-bold">{s.t}</h3><p className="mt-2 text-sm text-slate-600">{s.d}</p></div>
+            <div key={s.n} className="card card-hover relative p-6">
+              <span className="relative z-10 flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 font-display text-base font-bold text-white shadow-lg shadow-indigo-600/30 ring-4 ring-white">{s.n}</span>
+              <h3 className="mt-4 font-display text-lg font-bold tracking-tight">{s.t}</h3>
+              <p className="mt-2 text-sm leading-6 text-slate-600">{s.d}</p>
+            </div>
           ))}
         </div>
-        <div className="mt-10 rounded-2xl bg-indigo-600 p-8 text-white">
-          <h3 className="text-2xl font-bold">Your tools can read the codes too</h3>
-          <p className="mt-2 text-indigo-100">One API key covers all four servers, so your panel, bot or script can buy numbers and read incoming codes on its own — no tab to babysit.</p>
-          <Link href="/dashboard/api" className="mt-4 inline-block rounded-lg bg-white px-5 py-2.5 font-semibold text-indigo-700">See API access</Link>
+
+        <div className="relative mt-12 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-700 p-8 text-white shadow-glow sm:p-10">
+          <div className="bg-grid-dark pointer-events-none absolute inset-0 opacity-60" />
+          <div className="relative max-w-2xl">
+            <h3 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Your tools can read the codes too</h3>
+            <p className="mt-3 leading-6 text-indigo-100">One API key covers all four servers, so your panel, bot or script can buy numbers and read incoming codes on its own — no tab to babysit.</p>
+            <Link href="/dashboard/api" className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-50">See API access
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
+            </Link>
+          </div>
         </div>
-        <div className="mt-6 rounded-2xl border border-slate-200 p-8">
-          <h3 className="text-2xl font-bold">Refer &amp; Earn — 5%</h3>
-          <p className="mt-2 text-slate-600">Invite friends with your referral link and earn 5% of everything they spend on numbers — credited straight to your wallet, every time.</p>
-          <Link href="/dashboard/referrals" className="mt-4 inline-block rounded-lg bg-slate-900 px-5 py-2.5 font-semibold text-white">Get your referral link</Link>
+
+        <div className="card mt-6 flex flex-col gap-4 p-8 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="font-display text-2xl font-bold tracking-tight">Refer &amp; Earn — 5%</h3>
+            <p className="mt-2 max-w-xl leading-6 text-slate-600">Invite friends with your referral link and earn 5% of everything they spend on numbers — credited straight to your wallet, every time.</p>
+          </div>
+          <Link href="/dashboard/referrals" className="btn-dark shrink-0 !px-5 !py-2.5">Get your referral link</Link>
         </div>
       </section>
 
       {/* FAQ */}
-      <section id="faq" className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
-        <h2 className="text-3xl font-bold">Frequently asked questions</h2><p className="mt-2 text-slate-500">Quick answers before you buy.</p>
-        <div className="mt-6 space-y-3">
+      <section id="faq" className="mx-auto max-w-4xl px-4 pb-16 sm:px-6">
+        <p className="eyebrow">FAQ</p>
+        <h2 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900">Frequently asked questions</h2>
+        <p className="mt-2 text-slate-500">Quick answers before you buy.</p>
+        <div className="mt-8 space-y-3">
           {FAQS.map((f, i) => (
-            <div key={i} className="overflow-hidden rounded-xl border border-slate-200">
-              <button onClick={() => setOpenFaq(openFaq === i ? null : i)} className="flex w-full items-center justify-between px-5 py-4 text-left font-semibold hover:bg-slate-50">{f.q}<span>{openFaq === i ? "−" : "+"}</span></button>
-              {openFaq === i && <p className="border-t border-slate-100 px-5 py-4 text-sm text-slate-600">{f.a}</p>}
+            <div key={i} className={`overflow-hidden rounded-2xl border bg-white transition ${openFaq === i ? "border-indigo-200 shadow-card" : "border-slate-200/80"}`}>
+              <button onClick={() => setOpenFaq(openFaq === i ? null : i)} className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left font-semibold text-slate-900 transition hover:bg-slate-50/70">
+                {f.q}
+                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-all ${openFaq === i ? "rotate-180 bg-indigo-600 text-white" : "bg-slate-100 text-slate-500"}`}>
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg>
+                </span>
+              </button>
+              {openFaq === i && <p className="border-t border-slate-100 px-5 py-4 text-sm leading-6 text-slate-600">{f.a}</p>}
             </div>
           ))}
         </div>
       </section>
+
+      {/* Final CTA */}
+      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6">
+        <div className="relative overflow-hidden rounded-3xl bg-slate-950 px-8 py-12 text-center text-white sm:px-12">
+          <div className="bg-grid-dark pointer-events-none absolute inset-0" />
+          <div className="pointer-events-none absolute -top-20 left-1/2 h-56 w-[36rem] -translate-x-1/2 rounded-full bg-indigo-600/30 blur-[100px]" />
+          <div className="relative">
+            <h2 className="font-display text-3xl font-bold tracking-tight">Ready to verify in seconds?</h2>
+            <p className="mx-auto mt-3 max-w-xl text-slate-400">Create a free account, top up once, and your first number is a few clicks away.</p>
+            <div className="mt-7 flex flex-wrap justify-center gap-3">
+              <Link href="/register" className="btn-primary !px-6 !py-3 !text-base">Create a free account</Link>
+              <Link href="/dashboard/buy" className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-6 py-3 text-base font-semibold text-white backdrop-blur transition hover:bg-white/10">Buy a number</Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <SiteFooter />
     </div>
   );
