@@ -14,10 +14,10 @@ const NAV = [
   { href: "/dashboard/settings", label: "Settings", icon: "⚙" },
 ];
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { user, balance, logout, notify } = useStore();
+  const { user, balance, logout, notify, ready } = useStore();
   const pathname = usePathname(); const router = useRouter(); const [open, setOpen] = useState(false);
-  useEffect(() => { if (!user) router.replace("/login"); }, [user, router]);
-  if (!user) return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading dashboard…</div>;
+  useEffect(() => { if (ready && !user) router.replace("/login"); }, [user, ready, router]);
+  if (!ready || !user) return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading dashboard…</div>;
   const sidebar = (
     <div className="flex h-full flex-col bg-slate-950 text-slate-300">
       <Link href="/" className="flex items-center gap-2 px-5 py-4"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-lg font-bold text-white">N</span><span className="text-lg font-extrabold text-white">NEXT<span className="text-indigo-400">PVA</span></span></Link>

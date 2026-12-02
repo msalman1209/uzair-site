@@ -1,0 +1,166 @@
+// Typed fetch client for the Node.js backend (../backend).
+// Base URL comes from NEXT_PUBLIC_API_URL (default http://localhost:4000).
+// The JWT is stored in localStorage under "uzair-site-token" and attached
+// as an Authorization: Bearer header. If the backend is unreachable the
+// store (lib/store.tsx) falls back to its local demo mode — this module
+// never swallows that distinction: health() / any call throws ApiError.
+
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const TOKEN_KEY = "uzair-site-token";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+export function setToken(token: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable — backend mode simply won't persist the session */
+  }
+}
+
+export interface ApiUser {
+  id: string;
+  name: string;
+  email: string;
+  balance: number;
+  referralCode: string;
+  notifications: { email?: boolean; sms?: boolean; lowBalance?: boolean };
+  createdAt: number;
+}
+
+export interface ApiActivation {
+  id: string;
+  service: string;
+  country: string;
+  countryCode: string;
+  server: string;
+  serverName: string;
+  number: string;
+  price: number;
+  status: "listening" | "received" | "expired" | "cancelled";
+  code: string | null;
+  createdAt: number;
+  expiresAt: number;
+  apiLink: string;
+  refundable: boolean;
+}
+
+export interface ApiTx {
+  id: string;
+  type: "topup" | "purchase" | "refund" | "referral";
+  amount: number;
+  desc: string;
+  date: number;
+}
+
+export interface ApiReferrals {
+  code: string;
+  link: string;
+  commissionRate: number;
+  stats: { invited: number; earned: number };
+  invited: { name: string; date: string; earned: number }[];
+}
+
+async function apiFetch<T>(path: string, opts: { method?: string; body?: unknown; token?: string | null } = {}): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = opts.token !== undefined ? opts.token : getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method: opts.method || "GET",
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "Backend unreachable");
+  }
+  const text = await res.text();
+  let json: Record<string, unknown> | null = null;
+  try {
+    json = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+  } catch {
+    /* non-JSON error body */
+  }
+  if (!res.ok) {
+    const message = (json && typeof json.error === "string" && json.error) || `Request failed (HTTP ${res.status})`;
+    throw new ApiError(res.status, message);
+  }
+  return (json as unknown as T) ?? ({} as T);
+}
+
+export async function health(timeoutMs = 2500): Promise<boolean> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${API_URL}/api/health`, { signal: ctrl.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// --- Auth ---
+export const register = (body: { name: string; email: string; password: string; referralCode?: string }) =>
+  apiFetch<{ token: string; user: ApiUser }>("/api/auth/register", { method: "POST", body });
+export const login = (body: { email: string; password: string }) =>
+  apiFetch<{ token: string; user: ApiUser }>("/api/auth/login", { method: "POST", body });
+export const me = () => apiFetch<{ user: ApiUser }>("/api/auth/me");
+export const forgotPassword = (email: string) =>
+  apiFetch<{ message: string }>("/api/auth/forgot-password", { method: "POST", body: { email } });
+export const updateMe = (body: { name?: string; email?: string; notifications?: Record<string, boolean> }) =>
+  apiFetch<{ user: ApiUser }>("/api/auth/me", { method: "PATCH", body });
+export const changePassword = (body: { currentPassword: string; newPassword: string }) =>
+  apiFetch<{ message: string }>("/api/auth/change-password", { method: "POST", body });
+
+// --- Wallet ---
+export const getWallet = () => apiFetch<{ balance: number; transactions: ApiTx[] }>("/api/wallet");
+export const createTopup = (body: { amount: number; method: string }) =>
+  apiFetch<{ id: string; amount: number; method: string; methodLabel: string; address: string; status: string }>(
+    "/api/wallet/topup",
+    { method: "POST", body },
+  );
+export const confirmTopup = (id: string) =>
+  apiFetch<{ id: string; status: string; amount: number; balance: number }>(`/api/wallet/topup/${id}/confirm`, { method: "POST" });
+
+// --- Catalog ---
+export const getCatalog = () =>
+  apiFetch<{ servers: unknown[]; services: unknown[]; categories: string[]; countries: unknown[]; priceFormula: string }>("/api/catalog");
+
+// --- Numbers ---
+export const buyNumber = (body: { service: string; countryCode: string; serverId: string }) =>
+  apiFetch<{ activation: ApiActivation }>("/api/numbers/buy", { method: "POST", body });
+export const listNumbers = () => apiFetch<{ activations: ApiActivation[] }>("/api/numbers");
+export const getNumber = (id: string) => apiFetch<{ activation: ApiActivation }>(`/api/numbers/${id}`);
+export const cancelNumber = (id: string) =>
+  apiFetch<{ activation: ApiActivation; balance: number }>(`/api/numbers/${id}/cancel`, { method: "POST" });
+export const simulateSms = (id: string) =>
+  apiFetch<{ activation: ApiActivation }>(`/api/numbers/${id}/simulate-sms`, { method: "POST" });
+
+// --- API keys ---
+export const getApiKey = () => apiFetch<{ key: string; masked: string; prefix: string }>("/api/api-keys");
+export const regenerateApiKey = () =>
+  apiFetch<{ key: string; masked: string; prefix: string }>("/api/api-keys/regenerate", { method: "POST" });
+
+// --- Referrals ---
+export const getReferrals = () => apiFetch<ApiReferrals>("/api/referrals");
+export const applyReferral = (code: string) =>
+  apiFetch<{ ok: boolean; referrer: string }>("/api/referrals/apply", { method: "POST", body: { code } });

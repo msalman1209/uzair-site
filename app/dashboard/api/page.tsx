@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useStore } from "@/lib/store";
+import { API_URL } from "@/lib/api";
 export default function Api() {
   const { apiKey, regenerateKey, activations, setNotify } = useStore();
   const [copied, setCopied] = useState(""); const [showKey, setShowKey] = useState(false);
@@ -14,13 +15,13 @@ export default function Api() {
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-4 py-3 font-mono text-sm break-all"><span>{showKey ? apiKey : masked}</span>
           <button onClick={() => setShowKey(!showKey)} className="ml-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold">{showKey ? "Hide" : "Show"}</button>
           <button onClick={() => copy(apiKey)} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">Copy key</button>
-          <button onClick={() => { if (confirm("Regenerate your API key? The old key will stop working immediately.")) { regenerateKey(); setNotify("New API key generated. Update your tools."); } }} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600">Regenerate</button></div>
+          <button onClick={async () => { if (confirm("Regenerate your API key? The old key will stop working immediately.")) { await regenerateKey(); setNotify("New API key generated. Update your tools."); } }} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600">Regenerate</button></div>
         {copied && <p className="mt-2 text-xs text-emerald-600">Copied ✓</p>}
         <p className="mt-2 text-xs text-slate-400">Keep this key secret. Anyone with it can spend your wallet balance.</p>
       </div>
       <div className="rounded-2xl border border-slate-200 bg-white p-6">
         <h2 className="font-bold">Example — read the latest code</h2>
-        <pre className="mt-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-emerald-300">{`curl "https://nextpva-demo.com/api/v1/sms?key=${apiKey.slice(0, 12)}…&number=+12677916580"`}</pre>
+        <pre className="mt-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-emerald-300">{`curl "${API_URL}/api/v1/numbers" -H "X-API-Key: ${apiKey.slice(0, 12)}…"`}</pre>
         <p className="mt-2 text-sm text-slate-500">Codes arrive in your tool the moment they land — no tab to babysit.</p>
       </div>
       <div className="rounded-2xl border border-slate-200 bg-white p-6">

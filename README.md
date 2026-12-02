@@ -7,8 +7,9 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
 
 - **Landing page (`/`)** — hero, demo phone mockup with a live SMS code, activity feed,
   the 4 servers (Real Sim, API Server, Area Code, Global OTP), 3-step how-it-works, FAQ.
-- **Auth (`/login`, `/register`, `/forgot-password`)** — demo login: any email + password
-  works, the user is stored in `localStorage`, and you are redirected to `/dashboard`.
+- **Auth (`/login`, `/register`, `/forgot-password`)** — with the backend running,
+  real accounts: bcrypt-hashed passwords, JWT sessions, $25 welcome credit.
+  If the backend is offline, demo login (any email + password) is used instead.
 - **Dashboard (`/dashboard`)** — dark sidebar + light content, mobile-collapsible.
   - **Overview** — balance, active numbers, codes received, total spent, recent transactions.
   - **Buy Number** — 4 server tabs, 48+ services with search + category filter,
@@ -25,8 +26,34 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
   - **Referrals** — referral link, 5% commission, stats and invited-friends demo list.
   - **Settings** — profile, notification toggles, change password (demo).
 
-All dashboard state lives in a React context (`lib/store.tsx`) persisted to
-`localStorage` under `uzair-site-store-v1`.
+All dashboard state lives in a React context (`lib/store.tsx`). When the Node.js
+backend is running, the backend is the source of truth (accounts, wallet,
+numbers, API keys, referrals are stored in SQLite); if the backend is offline,
+the store falls back to its local `localStorage` demo (`uzair-site-store-v1`).
+
+## Backend (Node.js)
+
+A separate Express + TypeScript backend lives in `backend/` — see
+[`backend/README.md`](backend/README.md) for the full endpoint list.
+
+- **Stack:** Node.js 24, Express, TypeScript, SQLite (`node:sqlite`, file DB at
+  `backend/data/app.sqlite`), bcrypt password hashing, JWT auth (7 days).
+- **Run both servers:**
+  ```bash
+  cd backend && npm install && npm run dev   # http://localhost:4000
+  # in another terminal, repo root:
+  cp .env.local.example .env.local           # NEXT_PUBLIC_API_URL=http://localhost:4000
+  npm install && npm run dev                 # http://localhost:3000
+  ```
+- **What it does:** register/login with hashed passwords and a $25 welcome
+  credit, wallet + simulated crypto top-ups, server-side pricing and buying
+  (402 on insufficient balance), simulated SMS codes that auto-arrive ~7s
+  after purchase, cancel & refund where server rules allow, API keys +
+  public API (`GET /api/v1/numbers`, `GET /api/v1/numbers/:id/sms`,
+  per-number `/a/<token>` links), and 5% referral commission credited when a
+  referred user buys.
+- **Test it:** `cd backend && npm run smoke` (28 end-to-end checks against a
+  running backend).
 
 ## Demo nature — important
 
@@ -46,4 +73,5 @@ npm start       # serve the production build
 ## Tech
 
 Next.js 14 (App Router), TypeScript, Tailwind CSS 3, React 18, Inter font.
-No database, no external APIs.
+Backend: Node.js 24 + Express + TypeScript + SQLite (`node:sqlite`), bcrypt,
+JWT. No external APIs.

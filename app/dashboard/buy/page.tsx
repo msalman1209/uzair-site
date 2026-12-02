@@ -16,11 +16,13 @@ export default function Buy() {
   const filtered = useMemo(() => SERVICES.filter(s => (cat === "All" || s.category === cat) && s.name.toLowerCase().includes(query.toLowerCase())), [query, cat]);
   const price = priceFor(service, srv, country);
   const insufficient = balance < price;
-  const doBuy = () => {
-    const act = buy({ service: service.name, country, server, serverName: srv.name, price, refundable: srv.refundable });
-    if (!act) { setNotify("Insufficient balance — please top up first."); return; }
-    setNotify(`Number bought for ${service.name} — listening for SMS. Code arrives in a few seconds (demo).`);
-    router.push("/dashboard/numbers");
+  const doBuy = async () => {
+    try {
+      const act = await buy({ service: service.name, country, server, serverName: srv.name, price, refundable: srv.refundable });
+      if (!act) { setNotify("Insufficient balance — please top up first."); return; }
+      setNotify(`Number bought for ${service.name} — listening for SMS. Code arrives in a few seconds (demo).`);
+      router.push("/dashboard/numbers");
+    } catch { setNotify("Could not buy the number — please try again."); }
   };
   return (
     <div className="space-y-6">

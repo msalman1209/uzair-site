@@ -1,0 +1,230 @@
+// End-to-end smoke test for the backend. Run: npm run smoke (backend must be running on PORT, default 4000).
+// Exits non-zero on the first failed check. Uses only Node's built-in fetch — no test deps.
+const BASE = process.env.SMOKE_BASE || "http://localhost:4000";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let step = 0;
+const results = [];
+async function check(name, fn) {
+  step++;
+  try {
+    const detail = await fn();
+    results.push({ step, name, ok: true, detail });
+    console.log(`  [${step}] PASS ${name}${detail ? " — " + detail : ""}`);
+  } catch (e) {
+    results.push({ step, name, ok: false, detail: e.message });
+    console.log(`  [${step}] FAIL ${name} — ${e.message}`);
+    console.log(JSON.stringify(results, null, 2));
+    process.exit(1);
+  }
+}
+function expect(cond, msg) { if (!cond) throw new Error(msg); }
+async function req(path, { method = "GET", token, apiKey, body } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (apiKey) headers["X-API-Key"] = apiKey;
+  const res = await fetch(BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* non-JSON */ }
+  return { status: res.status, json, text };
+}
+
+const email = `smoke-${Date.now()}@example.com`;
+const password = "smoke-pass-123";
+let token, userId, apiKey, num1, num2, num3, balanceAfterTopup;
+
+console.log(`Smoke test against ${BASE}`);
+await check("health", async () => {
+  const r = await req("/api/health");
+  expect(r.status === 200 && r.json?.status === "ok", `expected 200 {status:"ok"}, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("register (welcome credit + referral code)", async () => {
+  const r = await req("/api/auth/register", { method: "POST", body: { name: "Smoke Test", email, password } });
+  expect(r.status === 201, `expected 201, got ${r.status} ${r.text}`);
+  expect(r.json?.token, "no token returned");
+  expect(r.json?.user?.balance === 25, `expected balance 25, got ${r.json?.user?.balance}`);
+  expect(r.json?.user?.referralCode, "no referral code");
+  token = r.json.token; userId = r.json.user.id;
+  return `HTTP ${r.status}, balance $${r.json.user.balance}, ref=${r.json.user.referralCode}`;
+});
+await check("register duplicate email -> 409", async () => {
+  const r = await req("/api/auth/register", { method: "POST", body: { name: "Dup", email, password } });
+  expect(r.status === 409, `expected 409, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("login (wrong password -> 401)", async () => {
+  const r = await req("/api/auth/login", { method: "POST", body: { email, password: "wrong-password" } });
+  expect(r.status === 401, `expected 401, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("login", async () => {
+  const r = await req("/api/auth/login", { method: "POST", body: { email, password } });
+  expect(r.status === 200 && r.json?.token, `expected 200 + token, got ${r.status} ${r.text}`);
+  token = r.json.token;
+  return `HTTP ${r.status}`;
+});
+await check("me", async () => {
+  const r = await req("/api/auth/me", { token });
+  expect(r.status === 200 && r.json?.user?.email === email, `expected 200 + user, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}, ${r.json.user.name} <${r.json.user.email}>`;
+});
+await check("me without token -> 401", async () => {
+  const r = await req("/api/auth/me");
+  expect(r.status === 401, `expected 401, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("wallet ($25 welcome credit)", async () => {
+  const r = await req("/api/wallet", { token });
+  expect(r.status === 200 && r.json?.balance === 25, `expected balance 25, got ${r.status} ${r.text}`);
+  expect(r.json?.transactions?.length === 1, `expected 1 welcome tx, got ${r.json?.transactions?.length}`);
+  return `HTTP ${r.status}, balance $${r.json.balance}`;
+});
+await check("catalog (4 servers, 52 services, 15 countries)", async () => {
+  const r = await req("/api/catalog", { token });
+  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
+  expect(r.json?.services?.length === 52, `services=${r.json?.services?.length}`);
+  expect(r.json?.countries?.length === 15, `countries=${r.json?.countries?.length}`);
+  return `HTTP ${r.status}`;
+});
+await check("buy Global OTP WhatsApp US ($0.25)", async () => {
+  const r = await req("/api/numbers/buy", { method: "POST", token, body: { service: "WhatsApp", countryCode: "US", serverId: "global" } });
+  expect(r.status === 201, `expected 201, got ${r.status} ${r.text}`);
+  expect(r.json?.activation?.price === 0.25, `expected price 0.25, got ${r.json?.activation?.price}`);
+  expect(r.json?.activation?.status === "listening", `status=${r.json?.activation?.status}`);
+  num1 = r.json.activation;
+  return `HTTP ${r.status}, ${num1.number}, price $${num1.price}`;
+});
+await check("buy with bad service -> 400", async () => {
+  const r = await req("/api/numbers/buy", { method: "POST", token, body: { service: "Nope", countryCode: "US", serverId: "global" } });
+  expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("numbers list", async () => {
+  const r = await req("/api/numbers", { token });
+  expect(r.status === 200 && r.json?.activations?.length === 1, `expected 1 activation, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}, ${r.json.activations.length} activation(s)`;
+});
+await check("wait ~8s, fetch number -> code auto-delivered", async () => {
+  await sleep(8000);
+  const r = await req(`/api/numbers/${num1.id}`, { token });
+  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  expect(r.json?.activation?.status === "received", `status=${r.json?.activation?.status}`);
+  expect(/^\d{6}$/.test(r.json?.activation?.code || ""), `code=${r.json?.activation?.code}`);
+  return `HTTP ${r.status}, status=${r.json.activation.status}, code=${r.json.activation.code}`;
+});
+await check("buy 2nd number (Global OTP Telegram US) + simulate-sms", async () => {
+  const b = await req("/api/numbers/buy", { method: "POST", token, body: { service: "Telegram", countryCode: "US", serverId: "global" } });
+  expect(b.status === 201, `buy expected 201, got ${b.status} ${b.text}`);
+  num2 = b.json.activation;
+  const r = await req(`/api/numbers/${num2.id}/simulate-sms`, { method: "POST", token });
+  expect(r.status === 200 && /^\d{6}$/.test(r.json?.activation?.code || ""), `expected 200 + 6-digit code, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}, code=${r.json.activation.code}`;
+});
+await check("buy 3rd number (refundable) + cancel -> refund", async () => {
+  const b = await req("/api/numbers/buy", { method: "POST", token, body: { service: "Signal", countryCode: "US", serverId: "global" } });
+  expect(b.status === 201, `buy expected 201, got ${b.status} ${b.text}`);
+  num3 = b.json.activation;
+  const before = await req("/api/wallet", { token });
+  const r = await req(`/api/numbers/${num3.id}/cancel`, { method: "POST", token });
+  expect(r.status === 200 && r.json?.activation?.status === "cancelled", `expected 200 cancelled, got ${r.status} ${r.text}`);
+  const after = await req("/api/wallet", { token });
+  expect(after.json.balance === before.json.balance + num3.price, `balance ${before.json.balance} -> ${after.json.balance}, expected +$${num3.price}`);
+  return `HTTP ${r.status}, refunded $${num3.price}, balance $${after.json.balance}`;
+});
+await check("cancel non-refundable number -> 400", async () => {
+  const b = await req("/api/numbers/buy", { method: "POST", token, body: { service: "WhatsApp", countryCode: "US", serverId: "real-sim" } });
+  expect(b.status === 201, `buy expected 201, got ${b.status} ${b.text}`);
+  const r = await req(`/api/numbers/${b.json.activation.id}/cancel`, { method: "POST", token });
+  expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status} (${r.json?.error || ""})`;
+});
+await check("top-up create (USDT $10, demo address)", async () => {
+  const r = await req("/api/wallet/topup", { method: "POST", token, body: { amount: 10, method: "USDT_TRC20" } });
+  expect(r.status === 201 && r.json?.address, `expected 201 + address, got ${r.status} ${r.text}`);
+  expect(r.json?.status === "pending", `status=${r.json?.status}`);
+  num3.topupId = r.json.id;
+  return `HTTP ${r.status}, ${r.json.method}, ${r.json.address.slice(0, 12)}…`;
+});
+await check("top-up confirm -> balance +$10", async () => {
+  const before = await req("/api/wallet", { token });
+  const r = await req(`/api/wallet/topup/${num3.topupId}/confirm`, { method: "POST", token });
+  expect(r.status === 200 && r.json?.status === "confirmed", `expected 200 confirmed, got ${r.status} ${r.text}`);
+  balanceAfterTopup = r.json.balance;
+  expect(balanceAfterTopup === before.json.balance + 10, `balance ${before.json.balance} -> ${balanceAfterTopup}`);
+  return `HTTP ${r.status}, balance $${balanceAfterTopup}`;
+});
+await check("top-up confirm again -> 400", async () => {
+  const r = await req(`/api/wallet/topup/${num3.topupId}/confirm`, { method: "POST", token });
+  expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("api-keys get + regenerate", async () => {
+  const g = await req("/api/api-keys", { token });
+  expect(g.status === 200 && g.json?.key?.startsWith("npk_"), `expected npk_ key, got ${g.status} ${g.text}`);
+  expect(g.json?.masked?.includes("••"), "expected masked key");
+  const r = await req("/api/api-keys/regenerate", { method: "POST", token });
+  expect(r.status === 200 && r.json?.key?.startsWith("npk_") && r.json.key !== g.json.key, `expected new key, got ${r.status} ${r.text}`);
+  apiKey = r.json.key;
+  return `HTTP ${r.status}, new key ${apiKey.slice(0, 12)}…`;
+});
+await check("public /api/v1/numbers with API key", async () => {
+  const r = await req("/api/v1/numbers", { apiKey });
+  expect(r.status === 200 && Array.isArray(r.json?.numbers), `expected 200 + numbers, got ${r.status} ${r.text}`);
+  expect(r.json.numbers.length >= 4, `expected >=4 numbers, got ${r.json.numbers.length}`);
+  return `HTTP ${r.status}, ${r.json.numbers.length} number(s)`;
+});
+await check("public /api/v1/numbers/:id/sms with API key", async () => {
+  const r = await req(`/api/v1/numbers/${num1.id}/sms`, { apiKey });
+  expect(r.status === 200 && r.json?.code, `expected 200 + code, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}, ${r.json.number} -> code ${r.json.code}`;
+});
+await check("public /api/v1 without key -> 401", async () => {
+  const r = await req("/api/v1/numbers");
+  expect(r.status === 401, `expected 401, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("per-number API link /a/:token (no auth)", async () => {
+  const tokenPart = num1.apiLink.split("/a/")[1];
+  const r = await req(`/a/${tokenPart}`);
+  expect(r.status === 200 && r.json?.code, `expected 200 + code, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}, code ${r.json.code}`;
+});
+await check("referrals start empty (real data only)", async () => {
+  const r = await req("/api/referrals", { token });
+  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  expect(r.json?.stats?.invited === 0 && r.json?.stats?.earned === 0, `expected empty stats, got ${JSON.stringify(r.json?.stats)}`);
+  expect(Array.isArray(r.json?.invited) && r.json.invited.length === 0, "expected empty invited list");
+  return `HTTP ${r.status}, code=${r.json.code}`;
+});
+await check("referral: referred user spends -> referrer earns 5%", async () => {
+  // Register a second user with the first user's referral code, then buy.
+  const ref = await req("/api/referrals", { token });
+  const code = ref.json.code;
+  const reg = await req("/api/auth/register", { method: "POST", body: { name: "Referred Friend", email: `ref-${Date.now()}@example.com`, password, referralCode: code } });
+  expect(reg.status === 201, `register expected 201, got ${reg.status} ${reg.text}`);
+  const apply = await req("/api/referrals/apply", { method: "POST", token: reg.json.token, body: { code } });
+  // apply must fail: the code was already applied at register time.
+  expect(apply.status === 400, `apply-after-register expected 400, got ${apply.status} ${apply.text}`);
+  const buy = await req("/api/numbers/buy", { method: "POST", token: reg.json.token, body: { service: "WhatsApp", countryCode: "US", serverId: "global" } });
+  expect(buy.status === 201, `buy expected 201, got ${buy.status} ${buy.text}`);
+  const mine = await req("/api/referrals", { token });
+  expect(mine.json?.stats?.invited === 1, `invited=${mine.json?.stats?.invited}`);
+  expect(Math.abs(mine.json?.stats?.earned - 0.01) < 0.001, `earned=${mine.json?.stats?.earned}, expected 0.01 (5% of $0.25)`);
+  return `HTTP 200, invited=1, earned=$${mine.json.stats.earned}`;
+});
+await check("forgot-password always 200 (demo)", async () => {
+  const r = await req("/api/auth/forgot-password", { method: "POST", body: { email } });
+  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("change-password", async () => {
+  const r = await req("/api/auth/change-password", { method: "POST", token, body: { currentPassword: password, newPassword: "smoke-pass-456" } });
+  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  const login = await req("/api/auth/login", { method: "POST", body: { email, password: "smoke-pass-456" } });
+  expect(login.status === 200, `re-login expected 200, got ${login.status} ${login.text}`);
+  return `HTTP ${r.status}, re-login OK`;
+});
+
+console.log(`\nAll ${step} smoke checks passed. User: ${email} (id ${userId}). Final balance: $${balanceAfterTopup}.`);

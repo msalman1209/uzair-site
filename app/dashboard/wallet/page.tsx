@@ -10,7 +10,7 @@ const METHODS = [
 export default function Wallet() {
   const { balance, topUp, transactions, setNotify } = useStore();
   const [show, setShow] = useState(false); const [method, setMethod] = useState(METHODS[0]); const [amount, setAmount] = useState("10"); const [copied, setCopied] = useState(false);
-  const confirm = () => { const v = parseFloat(amount); if (!v || v < 1) { setNotify("Enter an amount of at least $1.00."); return; } topUp(v, method.id); setNotify(`${fmt(v)} credited to your wallet via ${method.id} (demo).`); setShow(false); };
+  const confirm = async () => { const v = parseFloat(amount); if (!v || v < 1) { setNotify("Enter an amount of at least $1.00."); return; } try { await topUp(v, method.id); setNotify(`${fmt(v)} credited to your wallet via ${method.id} (demo).`); setShow(false); } catch { setNotify("Top-up failed — please try again."); } };
   return (
     <div className="space-y-6">
       <div><h1 className="text-2xl font-bold">Wallet</h1><p className="text-sm text-slate-500">Top up with crypto, spend only on numbers you use. No subscription.</p></div>
