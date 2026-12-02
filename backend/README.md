@@ -45,8 +45,14 @@ npm run dev                        # http://localhost:3000
 | `DATABASE_PATH` | `./data/app.sqlite` | SQLite file (gitignored) |
 | `FRONTEND_URL` | `http://localhost:3000` | Allowed CORS origin, referral links |
 | `BACKEND_PUBLIC_URL` | `http://localhost:4000` | Base for per-number API links (`/a/<token>`) |
-| `SMS_PROVIDER` | `simulated` | `simulated` = random 6-digit codes, no real SMS |
-| `SMS_PROVIDER_API_KEY` | (empty) | For a future real provider |
+| `SMS_PROVIDER` | `simulated` | `simulated` = random 6-digit codes, no real SMS; `icksms` = real icksms.com numbers |
+| `SMS_PROVIDER_API_KEY` | (empty) | Legacy key slot for a future generic provider |
+| `ICKSMS_API_KEY` | (empty) | icksms customer-API key — generate it on the icksms dashboard API page; never share it |
+| `ICKSMS_BASE_URL` | `https://icksms.com` | icksms API domain |
+| `SMS_PROVIDER_REAL_SIM` | (empty = `SMS_PROVIDER`) | Provider for the Real Sim server: `simulated` \| `icksms` |
+| `SMS_PROVIDER_API` | (empty = `SMS_PROVIDER`) | Provider for the API Server: `simulated` \| `icksms` |
+| `SMS_PROVIDER_AREA_CODE` | (empty = `SMS_PROVIDER`) | Provider for the Area Code server: `simulated` \| `icksms` |
+| `SMS_PROVIDER_GLOBAL` | (empty = `SMS_PROVIDER`) | Provider for the Global OTP server: `simulated` \| `icksms` |
 
 ## Endpoints
 
@@ -134,6 +140,91 @@ curl "http://localhost:4000/api/v1/numbers" -H "X-API-Key: npk_yourkeyhere"
 curl "http://localhost:4000/api/v1/numbers/<activation-id>/sms?api_key=npk_yourkeyhere"
 ```
 
+### Providers (Bearer)
+
+```
+GET /api/providers/status -> {
+  providers: [{ id: "simulated"|"icksms", name, real, configured }],
+  servers: [{ server: "real-sim"|"api"|"area-code"|"global", provider, configured, real }],
+  icksms: { configured, balance: <USDT|null>, balanceUnit: "USDT", error: <string|null> }
+}
+# Never exposes any API key.
+```
+
+## Providers (icksms + multi-provider)
+
+Number renting is provider-agnostic. `src/providers/` holds the system:
+
+- `providers/types.ts` — the `NumberProvider` interface every provider
+  implements (`getBalance`, `listServices`, `listCountries`, `rentNumber`,
+  `getSms`, `cancelActivation`) plus the typed `ProviderError`.
+- `providers/registry.ts` — the registry. `providerForServer(serverId)`
+  picks the provider for each server from `SMS_PROVIDER_<SERVER>` env vars,
+  falling back to the global `SMS_PROVIDER`.
+- `providers/simulated.ts` — the demo provider (random codes, no real SMS).
+- `providers/icksms.ts` — the icksms.com provider (regular customer API).
+
+### icksms.com setup
+
+This is the **regular customer API, not the reseller API** (the reseller API
+is a separate product and will be added later as its own provider).
+
+1. Log in at https://icksms.com, open the API page, click **"Generate /
+   Reset"** to create your key. (The key shows "Not generated yet" until then.)
+2. In `backend/.env` on your own PC only, set:
+   ```
+   SMS_PROVIDER=icksms
+   ICKSMS_API_KEY=<your key>     # never share it in chat, code, or GitHub — .env is gitignored
+   ```
+   To use icksms for only some servers instead, leave `SMS_PROVIDER=simulated`
+   and set e.g. `SMS_PROVIDER_REAL_SIM=icksms`.
+3. Restart the backend (`npm run dev`).
+4. Check it without spending anything:
+   ```bash
+   npm run verify-provider   # read-only: balance + services. Never rents a number.
+   ```
+   Or, with the backend running and a logged-in JWT:
+   ```bash
+   curl http://localhost:4000/api/providers/status -H "Authorization: Bearer <token>"
+   ```
+
+### How a buy flows with a real provider
+
+1. The user buys a number; the retail price is computed server-side from the
+   catalog (unchanged) and the user's balance is checked first.
+2. The backend rents the number from the provider for that server **before**
+   charging the user — icksms only charges when a number is issued, and our
+   user is only charged when we actually have a number for them.
+3. The real number, the provider's activation id, its USDT cost
+   (`provider_price`) and its rental expiry are stored on the activation row.
+   What our user pays (retail price) and what the provider charged (USDT cost)
+   are kept separate on purpose.
+4. The SMS code is fetched by polling the provider (no simulated 7s timer for
+   real numbers). The "Simulate incoming SMS" button on a real number polls
+   the provider instead of inventing a code.
+5. Cancelling asks the provider first: the user is refunded only when the
+   provider confirms the cancellation. If the provider refuses, its message
+   is shown and no refund is given.
+
+Known icksms conventions (from their API page): auth via `X-Api-Key` header,
+endpoints under `/api/v1/...`, JSON `{"ok":true,...}` / `{"detail":"reason"}`,
+amounts in USDT, rate limit 20 requests/second per IP (short bursts of 40
+more, up to 20 concurrent connections; 429 beyond), charged only when numbers
+are issued, failed requests free, 402 when the provider balance is too low.
+The exact endpoint paths/field names live in one map — `ENDPOINTS` at the top
+of `src/providers/icksms.ts` — and each is marked VERIFY: they are
+conventional guesses until confirmed against the icksms API docs page. If a
+path is wrong the provider answers 404/401 and `npm run verify-provider`
+says so with a hint.
+
+### How to add another provider later
+
+1. Write a class implementing `NumberProvider` in `src/providers/<name>.ts`.
+2. Register it in the `factories` map in `src/providers/registry.ts`.
+3. Add its env vars to `src/config.ts` and `.env.example`.
+4. Point a server at it with `SMS_PROVIDER_<SERVER>=<name>`.
+No changes to routes, the database, or the frontend are needed.
+
 ## Tests
 
 ```bash
@@ -141,15 +232,22 @@ npm run smoke   # backend must be running; full curl-style end-to-end run
 # health -> register -> login -> me -> wallet -> catalog -> buy -> auto SMS (~8s)
 # -> simulate-sms -> cancel/refund -> top-up create+confirm -> regenerate key
 # -> public /api/v1 -> /a/:token -> referrals + 5% commission -> change-password
+
+npm run test:provider    # mocked icksms provider tests — no real network, no key, no purchases
+npm run verify-provider  # read-only live check against icksms (needs the key in .env; never buys)
 ```
 
 ## What is still simulated
 
-- **SMS:** `src/services/smsProvider.ts` — `SimulatedSmsProvider` returns a random
-  6-digit code. Codes also auto-arrive ~7s after purchase, exactly like the old
-  frontend demo timer. A real provider needs: provider name + API key
-  (`SMS_PROVIDER` / `SMS_PROVIDER_API_KEY`), a `rentNumber` implementation, and
-  polling/webhook delivery instead of the 7s timer.
+- **SMS:** `src/providers/` — the `simulated` provider returns a random
+  6-digit code and codes auto-arrive ~7s after purchase, exactly like the old
+  frontend demo timer. The `icksms` provider (`src/providers/icksms.ts`) is
+  wired in and multi-provider-ready, but it is **not live until the key is
+  set**: set `SMS_PROVIDER=icksms` + `ICKSMS_API_KEY` in `backend/.env` (see
+  "Providers" above) and confirm the endpoint paths in `ENDPOINTS` against
+  the icksms API docs page — each path is still marked VERIFY. Until then,
+  every server falls back to simulated with a console warning. The reseller
+  API is not connected (separate provider, later).
 - **Payments:** `src/services/payments.ts` — top-ups show a fixed demo deposit
   address and the confirm step credits the wallet without any on-chain check.
   A real gateway needs: per-top-up address generation, and transaction

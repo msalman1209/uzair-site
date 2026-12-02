@@ -1,0 +1,94 @@
+import { ApiError } from "../utils";
+
+/**
+ * Number-provider interface — the contract every SMS/number provider must
+ * implement. Adding another company later means: write one class that
+ * implements this interface, register it in providers/registry.ts, add its
+ * env vars — no changes to routes, the database, or the frontend.
+ *
+ * NOTE on money: amounts are USDT on the provider side (≈ USD 1:1).
+ * `price` on a rented number is what the PROVIDER charged us (its cost).
+ * What OUR user pays is the catalog retail price, computed server-side in
+ * routes/numbers.ts and stored on the activation as `price`. The two are
+ * deliberately separate.
+ */
+
+export interface RentNumberInput {
+  /** Our catalog service name, e.g. "WhatsApp". The provider maps it to its own slug/id. */
+  service: string;
+  /** ISO country code, e.g. "US". */
+  countryCode: string;
+  /** Our server id: "real-sim" | "api" | "area-code" | "global". */
+  serverId: string;
+}
+
+export interface RentedNumber {
+  /** The provider's own id for this activation (used for getSms / cancel). */
+  providerActivationId: string;
+  /** The real phone number, in international format when the provider gives it. */
+  number: string;
+  /** Provider rental expiry as a ms epoch, or null if the provider gives none. */
+  expiresAt: number | null;
+  /** What the provider charged, in USDT, or null if the provider does not report it. */
+  price: number | null;
+}
+
+export type ProviderSmsStatus = "waiting" | "received" | "expired" | "cancelled";
+
+export interface ProviderSms {
+  code: string | null;
+  status: ProviderSmsStatus;
+}
+
+export type ProviderErrorKind =
+  | "auth" // 401 — bad/missing API key
+  | "insufficient_provider_balance" // 402 — provider account (USDT) too low
+  | "no_stock" // provider has no number for this service/country right now
+  | "rate_limited" // 429 — provider rate limit
+  | "not_found" // 404 — activation id unknown to the provider
+  | "bad_request" // 400 — bad parameters
+  | "unavailable"; // network error, timeout, 5xx, unexpected payload
+
+/**
+ * Typed provider failure. Extends ApiError so Express's single error handler
+ * turns it into `{ error: message }` with the right HTTP status automatically.
+ * The provider's API key is NEVER included in the message.
+ */
+export class ProviderError extends ApiError {
+  kind: ProviderErrorKind;
+  /** Milliseconds to wait before retrying (from Retry-After), if the provider gave one. */
+  retryAfterMs?: number;
+
+  constructor(kind: ProviderErrorKind, status: number, message: string, retryAfterMs?: number) {
+    super(status, message);
+    this.kind = kind;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export interface NumberProvider {
+  /** Stable id used in env vars and the DB, e.g. "simulated", "icksms". */
+  readonly id: string;
+  /** Human label for logs / the /api/providers/status endpoint. */
+  readonly name: string;
+  /** True when this provider rents REAL numbers (false = demo/simulated). */
+  readonly isReal: boolean;
+  /** True when the provider is usable right now (e.g. its API key is set). */
+  isConfigured(): boolean;
+  /** Provider account balance in USDT. Simulated provider: Infinity (demo). */
+  getBalance(): Promise<number>;
+  /** Provider's service list (raw provider payload — shape varies per provider). */
+  listServices(): Promise<unknown>;
+  /** Provider's country list (raw provider payload). */
+  listCountries(): Promise<unknown>;
+  /** Rent a number for a service/country. Throws ProviderError on failure. */
+  rentNumber(input: RentNumberInput): Promise<RentedNumber>;
+  /** Poll the provider for the SMS code of one of its activations. */
+  getSms(providerActivationId: string): Promise<ProviderSms>;
+  /**
+   * Ask the provider to cancel/release the number.
+   * Returns true when the provider confirms the cancellation; throws
+   * ProviderError when it refuses (caller must then NOT refund our user).
+   */
+  cancelActivation(providerActivationId: string): Promise<boolean>;
+}

@@ -42,6 +42,14 @@ export interface ActivationRow {
   api_link: string;
   api_token: string;
   refundable: number; // 0 | 1
+  /** Provider that rented this number: "simulated" | "icksms" | ... (see providers/registry.ts). */
+  provider: string;
+  /** The provider's own activation id (for getSms / cancel). Null for simulated. */
+  provider_activation_id: string | null;
+  /** What the provider charged, in USDT. Null when unknown / simulated. */
+  provider_price: number | null;
+  /** Provider rental expiry (ms epoch). Null when the provider gives none. */
+  provider_expires_at: number | null;
 }
 
 export interface TopupRow {
@@ -129,6 +137,13 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_act_user ON activations(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_act_token ON activations(api_token);
   `);
+  // Migration-safe: add provider columns to pre-existing DBs (no-ops when present).
+  const actCols = db.prepare("PRAGMA table_info(activations)").all() as { name: string }[];
+  const actNames = new Set(actCols.map((c) => c.name));
+  if (!actNames.has("provider")) db.exec("ALTER TABLE activations ADD COLUMN provider TEXT NOT NULL DEFAULT 'simulated'");
+  if (!actNames.has("provider_activation_id")) db.exec("ALTER TABLE activations ADD COLUMN provider_activation_id TEXT");
+  if (!actNames.has("provider_price")) db.exec("ALTER TABLE activations ADD COLUMN provider_price REAL");
+  if (!actNames.has("provider_expires_at")) db.exec("ALTER TABLE activations ADD COLUMN provider_expires_at INTEGER");
 }
 
 export function getUserById(id: string): UserRow | undefined {

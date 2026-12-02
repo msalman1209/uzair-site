@@ -11,6 +11,8 @@ import numbersRoutes from "./routes/numbers";
 import apiKeysRoutes from "./routes/apiKeys";
 import referralsRoutes from "./routes/referrals";
 import publicApiRoutes from "./routes/publicApi";
+import providersRoutes from "./routes/providers";
+import { providerStatusPerServer } from "./providers/registry";
 import { requireAuth } from "./middleware/auth";
 
 const app = express();
@@ -35,6 +37,7 @@ app.use("/api/catalog", catalogRoutes);
 app.use("/api/numbers", requireAuth, numbersRoutes);
 app.use("/api/api-keys", apiKeysRoutes);
 app.use("/api/referrals", referralsRoutes);
+app.use("/api/providers", requireAuth, providersRoutes);
 app.use("/", publicApiRoutes); // /api/v1/* (API-key auth) and /a/:token
 
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
@@ -51,7 +54,13 @@ initDb();
 if (require.main === module) {
   app.listen(config.port, () => {
     console.log(`[backend] NEXTPVA backend listening on http://localhost:${config.port}`);
-    console.log(`[backend] SMS provider: ${config.smsProvider} (simulated — no real SMS is sent)`);
+    console.log(`[backend] SMS provider (default): ${config.smsProvider}`);
+    for (const s of providerStatusPerServer()) {
+      console.log(`[backend]   server ${s.server}: ${s.provider}${s.configured ? "" : " (not configured — simulated fallback)"}`);
+    }
+    if (config.smsProvider !== "simulated" && !config.icksmsApiKey) {
+      console.warn("[backend] WARNING: SMS_PROVIDER is set but ICKSMS_API_KEY is empty — real numbers will fall back to simulated until the key is set in backend/.env.");
+    }
     console.log(`[backend] Database: ${config.databasePath}`);
   });
 }
