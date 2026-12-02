@@ -3,3 +3,8 @@ node_modules
 out
 .env*.local
 .DS_Store
+# Local env files (keys, secrets) — never committed; each machine keeps its own.
+.env
+.env.*
+!.env.example
+!.env.local.example

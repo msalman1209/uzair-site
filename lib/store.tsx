@@ -45,7 +45,7 @@ function load<T>(fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try { const raw = localStorage.getItem(KEY); if (!raw) return fallback; return { ...fallback, ...JSON.parse(raw) }; } catch { return fallback; }
 }
-const initial = { user: null as User | null, balance: 25, activations: [] as Activation[], transactions: [{ id: "tx-seed", type: "topup" as const, amount: 25, desc: "Welcome demo credit", date: Date.now() }] as Tx[], apiKey: randomKey(), referralCode: "MUHAMMAD25" };
+const initial = { user: null as User | null, balance: 0, activations: [] as Activation[], transactions: [] as Tx[], apiKey: randomKey(), referralCode: "MUHAMMAD25" };
 const DEMO_REFERRALS: Referral[] = [
   { name: "ahmed.k@example.com", date: "Nov 28, 2026", earned: 1.25 },
   { name: "sara.m@example.com", date: "Nov 20, 2026", earned: 0.80 },

@@ -83,7 +83,7 @@ export function initDb() {
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      balance REAL NOT NULL DEFAULT 25,
+      balance REAL NOT NULL DEFAULT 0,
       referral_code TEXT NOT NULL UNIQUE,
       referred_by TEXT,
       api_key TEXT NOT NULL UNIQUE,

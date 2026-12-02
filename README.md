@@ -8,7 +8,7 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
 - **Landing page (`/`)** — hero, demo phone mockup with a live SMS code, activity feed,
   the 4 servers (Real Sim, API Server, Area Code, Global OTP), 3-step how-it-works, FAQ.
 - **Auth (`/login`, `/register`, `/forgot-password`)** — with the backend running,
-  real accounts: bcrypt-hashed passwords, JWT sessions, $25 welcome credit.
+  real accounts: bcrypt-hashed passwords, JWT sessions. New accounts start at $0.00 — top up to buy numbers.
   If the backend is offline, demo login (any email + password) is used instead.
 - **Dashboard (`/dashboard`)** — dark sidebar + light content, mobile-collapsible.
   - **Overview** — balance, active numbers, codes received, total spent, recent transactions.
@@ -18,9 +18,9 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
   - **My Numbers** — activation cards with countdown, copy number/code/API link,
     simulated SMS code arriving ~7 seconds after purchase (or via
     "Simulate incoming SMS"), cancel & refund where the server rules allow it.
-  - **Wallet** — $25.00 demo starting credit, top-up modal (USDT TRC20 / BTC / ETH
+  - **Wallet** — top-up modal (USDT TRC20 / BTC / ETH
     with a fake deposit address; "I have paid" credits the balance in demo),
-    transaction history.
+    transaction history. New accounts start at $0.00.
   - **API Access** — generate / show / copy / regenerate an API key, curl example,
     per-number API links.
   - **Referrals** — referral link, 5% commission, stats and invited-friends demo list.
@@ -45,8 +45,8 @@ A separate Express + TypeScript backend lives in `backend/` — see
   cp .env.local.example .env.local           # NEXT_PUBLIC_API_URL=http://localhost:4000
   npm install && npm run dev                 # http://localhost:3000
   ```
-- **What it does:** register/login with hashed passwords and a $25 welcome
-  credit, wallet + simulated crypto top-ups, server-side pricing and buying
+- **What it does:** register/login with hashed passwords (new accounts start at $0.00),
+  wallet + simulated crypto top-ups, server-side pricing and buying
   (402 on insufficient balance), simulated SMS codes that auto-arrive ~7s
   after purchase, cancel & refund where server rules allow, API keys +
   public API (`GET /api/v1/numbers`, `GET /api/v1/numbers/:id/sms`,

@@ -15,7 +15,7 @@ export default function Register() {
     setErr(""); setBusy(true);
     try {
       await register(name.trim(), email, password, referral.trim() || undefined);
-      setNotify("Account created! $25.00 credit added.");
+      setNotify("Account created!");
       router.push("/dashboard");
     } catch (ex) {
       setErr(ex instanceof ApiError ? ex.message : "Could not create the account. Please try again.");
@@ -29,10 +29,6 @@ export default function Register() {
       </Link>
       <h1 className="mt-5 font-display text-3xl font-bold tracking-tight text-slate-900">Create your account</h1>
       <p className="mt-2 text-sm leading-6 text-slate-500">Email only — no ID documents, no KYC. Free to start.</p>
-      <div className="mt-5 flex items-center gap-3 rounded-xl bg-emerald-50 px-4 py-3 ring-1 ring-inset ring-emerald-600/15">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-sm font-bold text-white">$</span>
-        <p className="text-sm font-medium text-emerald-800"><strong>$25.00 credit</strong> added when you sign up.</p>
-      </div>
       {err && <p className="input-error mt-5">{err}</p>}
       <form onSubmit={submit} className="mt-6 space-y-4">
         <label className="label">Full name

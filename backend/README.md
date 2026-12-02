@@ -68,7 +68,7 @@ GET /api/health                                  -> { "status": "ok" }
 
 ```
 POST /api/auth/register   { name, email, password, referralCode? }
-                        -> 201 { token, user } — $25.00 welcome credit, own referral code
+                        -> 201 { token, user } — new accounts start at $0.00, own referral code
 POST /api/auth/login      { email, password } -> { token, user }
 GET  /api/auth/me         (Bearer)            -> { user }
 POST /api/auth/forgot-password { email }      -> 200 always (demo — no email is sent)

@@ -5,7 +5,6 @@ import { signToken, requireAuth, type AuthedRequest } from "../middleware/auth";
 import { ApiError, badRequest, isEmail, newId, randomApiKey, referralCodeFor, unauthorized } from "../utils";
 
 const router = Router();
-const WELCOME_CREDIT = 25;
 
 function uniqueReferralCode(name: string, email: string): string {
   for (let i = 0; i < 10; i++) {
@@ -37,10 +36,7 @@ router.post("/register", (req, res, next) => {
     const now = Date.now();
     db.prepare(
       "INSERT INTO users (id, name, email, password_hash, balance, referral_code, referred_by, api_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(id, name.trim(), cleanEmail, hash, WELCOME_CREDIT, code, referredBy, randomApiKey(), now);
-    db.prepare("INSERT INTO transactions (id, user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
-      `tx-${now}-welcome`, id, "topup", WELCOME_CREDIT, "Welcome credit", now,
-    );
+    ).run(id, name.trim(), cleanEmail, hash, 0, code, referredBy, randomApiKey(), now);
     if (referredBy) {
       db.prepare("INSERT INTO referrals (id, referrer_id, referred_user_id, earned, created_at) VALUES (?, ?, ?, ?, ?)").run(
         newId(), referredBy, id, 0, now,
