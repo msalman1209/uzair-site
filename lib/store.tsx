@@ -104,22 +104,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Otherwise -> demo mode with the existing localStorage store.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      const ok = await api.health();
+    const goDemo = () => {
       if (cancelled) return;
-      if (ok) {
-        setMode("backend");
-        if (api.getToken()) await refreshRef.current();
-      } else {
-        setState(load(initial));
-        setLoaded(true);
-        setMode("demo");
-        if (!notifiedOffline.current) {
-          notifiedOffline.current = true;
-          setNotify("Backend offline — demo mode. Start the backend (see backend/README.md) for real accounts.");
-        }
+      setState(load(initial));
+      setLoaded(true);
+      setMode("demo");
+      if (!notifiedOffline.current) {
+        notifiedOffline.current = true;
+        setNotify("Backend offline — demo mode. Start the backend (see backend/README.md) for real accounts.");
       }
-    })();
+    };
+    (async () => {
+      try {
+        // health() never rejects, but guard anyway: a failed probe must
+        // fall back to demo mode silently, never a red error overlay.
+        const ok = await api.health().catch(() => false);
+        if (cancelled) return;
+        if (ok) {
+          setMode("backend");
+          if (api.getToken()) await refreshRef.current();
+        } else {
+          goDemo();
+        }
+      } catch {
+        goDemo();
+      }
+    })().catch(goDemo);
     return () => { cancelled = true; };
   }, []);
 

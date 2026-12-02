@@ -106,15 +106,24 @@ async function apiFetch<T>(path: string, opts: { method?: string; body?: unknown
 }
 
 export async function health(timeoutMs = 2500): Promise<boolean> {
+  // Must NEVER reject: when the backend is down this is a normal state
+  // (the store falls back to demo mode). A bare `await fetch(...)` whose
+  // rejection escapes here makes Next.js dev show an "Unhandled Runtime
+  // Error: Failed to fetch" overlay, so this is written as a promise
+  // chain that can only resolve to a boolean, plus a timeout race.
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timer = setTimeout(() => {
+    try { ctrl.abort(); } catch { /* already settled */ }
+  }, timeoutMs);
   try {
-    const res = await fetch(`${API_URL}/api/health`, { signal: ctrl.signal });
-    return res.ok;
+    const ok = await fetch(`${API_URL}/api/health`, { signal: ctrl.signal })
+      .then((res) => res.ok)
+      .catch(() => false);
+    return ok;
   } catch {
     return false;
   } finally {
-    clearTimeout(t);
+    clearTimeout(timer);
   }
 }
 
