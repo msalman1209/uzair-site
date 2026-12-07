@@ -1,11 +1,14 @@
 // Typed fetch client for the Node.js backend (../backend).
-// Base URL comes from NEXT_PUBLIC_API_URL (default http://localhost:4000).
+// Base URL comes from NEXT_PUBLIC_API_URL. When it is NOT set, requests go
+// same-origin (relative "/api/...") — that is how the Vercel deployment
+// works, where frontend and backend share one domain. Local dev sets it in
+// .env.local (NEXT_PUBLIC_API_URL=http://localhost:4000).
 // The JWT is stored in localStorage under "uzair-site-token" and attached
 // as an Authorization: Bearer header. If the backend is unreachable the
 // store (lib/store.tsx) falls back to its local demo mode — this module
 // never swallows that distinction: health() / any call throws ApiError.
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 const TOKEN_KEY = "uzair-site-token";
 
 export class ApiError extends Error {

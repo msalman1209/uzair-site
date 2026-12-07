@@ -271,8 +271,39 @@ npm run smoke   # backend must be running; full curl-style end-to-end run
 # -> public /api/v1 -> /a/:token -> referrals + 5% commission -> change-password
 
 npm run test:provider    # mocked icksms provider tests — no real network, no key, no purchases
+npm run test:serverless  # serves real HTTP through the Vercel handler (../api/index.ts) against in-memory MongoDB
 npm run verify-provider  # read-only live check against icksms (needs the key in .env; never buys)
 ```
+
+## Deploy on Vercel (serverless)
+
+The backend is an Express app, and on Vercel it runs as **one serverless
+function** — no separate server to host. `../api/index.ts` imports the app
+from `src/index.ts` and exports it as the function handler; `../vercel.json`
+rewrites every `/api/*` request to it. The frontend (Next.js, same Vercel
+project) calls the backend same-origin, so no separate backend URL is needed.
+
+- **Why it works serverlessly:** importing `src/index.ts` has no side
+  effects (no DB connect, no `app.listen` — the standalone server only starts
+  via `startServer()`). MongoDB connects lazily on the first request through
+  the cached `connectDb()` in `src/db.ts` (warm invocations reuse the same
+  connection; never a reconnect per request). There is no in-memory state
+  that must survive between invocations: activations live in MongoDB, the
+  simulated ~7s code delivery is time-based lazy evaluation on read
+  (`services/activations.ts` — no timer), and nothing writes to the
+  filesystem. CORS allows same-origin requests (Origin host matches the
+  request Host), which is what the shared Vercel domain needs.
+- **Vercel dashboard env vars** (Settings → Environment Variables):
+  `MONGODB_URI` (Atlas connection string), `JWT_SECRET` (long random secret —
+  required: without it each cold start invents a new secret and every user is
+  logged out), `SMS_PROVIDER`, `ICKSMS_API_KEY`, `ICKSMS_BASE_URL`,
+  `FRONTEND_URL` + `BACKEND_PUBLIC_URL` (both = the Vercel app URL). See the
+  full table + Atlas Network Access note (`0.0.0.0/0`, since serverless IPs
+  change) in the root `README.md` → "Deploy on Vercel".
+- **Limits:** Hobby plan invocations are capped at 10s (icksms requests time
+  out at 10s too); Pro raises it. First request after idle pays a cold start.
+- **Local check:** `npm run test:serverless` (5 checks through the real
+  handler) or `vercel dev` at the repo root (Vercel CLI, needs login).
 
 ## What is still simulated
 

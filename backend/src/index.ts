@@ -1,5 +1,4 @@
 import express, { type NextFunction, type Request, type Response } from "express";
-import cors from "cors";
 import helmet from "helmet";
 import { config } from "./config";
 import { connectDb } from "./db";
@@ -23,15 +22,48 @@ import { requireAuth } from "./middleware/auth";
 const app = express();
 
 app.use(helmet());
-app.use(
-  cors({
-    origin: (origin, cb) => {
-      // Allow no-origin (curl / server-to-server) and the frontend origins.
-      if (!origin || origin === config.frontendUrl || origin === "http://localhost:3000") return cb(null, true);
-      return cb(new Error("Not allowed by CORS"));
-    },
-  }),
-);
+
+// CORS (custom, replaces the `cors` package — it cannot see the request, so
+// it cannot allow same-origin requests). Allowed origins:
+//   - no Origin header (curl / server-to-server calls),
+//   - the configured FRONTEND_URL and http://localhost:3000 (local dev),
+//   - SAME-ORIGIN requests: the Origin host matches the request's Host
+//     header. This is what makes the Vercel deployment work, where frontend
+//     and backend share one domain that is not known ahead of time
+//     (the Vercel app URL or a custom domain). The host comparison is
+//     scheme-agnostic, so it works behind proxies that terminate TLS.
+app.use((req, res, next) => {
+  const origin = req.headers.origin as string | undefined;
+  const host = req.headers.host;
+  let sameOrigin = false;
+  if (origin && host) {
+    try {
+      sameOrigin = new URL(origin).host === host;
+    } catch {
+      sameOrigin = false;
+    }
+  }
+  const allowed =
+    !origin || origin === config.frontendUrl || origin === "http://localhost:3000" || sameOrigin;
+  if (origin && allowed) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
+  if (req.method === "OPTIONS") {
+    if (origin && allowed) {
+      res.setHeader("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE");
+      const reqHeaders = req.headers["access-control-request-headers"];
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        typeof reqHeaders === "string" && reqHeaders ? reqHeaders : "Content-Type, Authorization, X-Api-Key",
+      );
+      res.setHeader("Access-Control-Max-Age", "86400");
+    }
+    res.status(204).end();
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: "100kb" }));
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));

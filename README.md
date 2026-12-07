@@ -74,6 +74,53 @@ npm run build   # production build (tsc + Next build)
 npm start       # serve the production build
 ```
 
+## Deploy on Vercel (frontend + backend, one project)
+
+The backend is an Express app served as a Vercel serverless function, so the
+whole site deploys as **one Vercel project** — no separate backend server.
+
+- **Entry point:** `api/index.ts` imports the Express app (`backend/src/index`)
+  and exports it as the function handler. `vercel.json` rewrites every
+  `/api/*` request to that function; everything else is served by Next.js.
+  MongoDB connects lazily per invocation via the cached `connectDb()` in
+  `backend/src/db.ts` (first request connects, later requests reuse it).
+- **Deploy steps:**
+  1. Push the repo to GitHub, then in Vercel: **Add New → Project → Import**
+     this repo. Framework preset: **Next.js**. Root Directory: the repo root
+     (default — do not change it). Deploy.
+  2. In the Vercel dashboard (**Settings → Environment Variables**), set:
+     | Var | Value |
+     | --- | --- |
+     | `MONGODB_URI` | Your MongoDB Atlas connection string, e.g. `mongodb+srv://<user>:<password>@<cluster>/<db>?retryWrites=true&w=majority` |
+     | `JWT_SECRET` | A long random secret — generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Required on Vercel**: without it every cold start invents a new secret and all users get logged out. |
+     | `SMS_PROVIDER` | `simulated` (default) or `icksms` |
+     | `ICKSMS_API_KEY` | Only if `SMS_PROVIDER=icksms` — generate it on the icksms dashboard API page |
+     | `ICKSMS_BASE_URL` | `https://icksms.com` (default) |
+     | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
+     | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |
+     Do **not** set `NEXT_PUBLIC_API_URL` on Vercel: the frontend defaults to
+     same-origin `/api` when it is unset, so the browser calls the function on
+     the same domain. (Local dev still uses `.env.local` with
+     `NEXT_PUBLIC_API_URL=http://localhost:4000`.)
+  3. **Atlas Network Access:** Vercel functions run from changing IPs, so in
+     Atlas → Network Access, allow `0.0.0.0/0` (all IPs). Restricting to one
+     IP will not work for serverless. (For local dev you can allow just your
+     own IP instead.)
+  4. Redeploy after changing env vars, then check
+     `https://<your-app>.vercel.app/api/health` → `{"status":"ok"}`.
+- **Limits to know:** on the Vercel Hobby plan a function invocation is
+  capped at 10 seconds — a slow provider call (icksms has a 10s request
+  timeout) can hit that; the Pro plan raises it. Cold starts add ~1s on the
+  first request after idle. Data lives in MongoDB, so nothing is lost between
+  invocations; the simulated ~7s SMS delivery is time-based (evaluated when
+  the number is read), not a timer, so it works serverlessly.
+- **Test the function locally (no Vercel account needed):**
+  `cd backend && npm run test:serverless` — serves real HTTP through
+  `api/index.ts` against an in-memory MongoDB (5 checks). Or install the
+  Vercel CLI (`npm i -g vercel`), run `vercel dev` at the repo root, and open
+  http://localhost:3000 (needs `vercel login` + a linked project, and
+  `MONGODB_URI` reachable from your machine).
+
 ## Tech
 
 Next.js 14 (App Router), TypeScript, Tailwind CSS 3, React 18, Inter font.
