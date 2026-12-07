@@ -11,18 +11,55 @@ connected. See "What is still simulated" below.
 
 ## Stack
 
-- Node.js 24 (uses the built-in `node:sqlite` — `DatabaseSync`, no native DB driver)
+- Node.js 24
 - Express 4 + TypeScript, `bcryptjs` (password hashing), `jsonwebtoken` (JWT, 7 days),
   `cors`, `helmet`, `dotenv`
-- SQLite file DB at `data/` (default `./data/app.sqlite`, gitignored)
+- MongoDB via Mongoose — users, wallet transactions, top-ups, activations and
+  referrals live in MongoDB (see "Database" below). The old SQLite file DB is
+  gone: no `node:sqlite`, no `.sqlite` file.
+
+## Database — MongoDB
+
+The backend needs a MongoDB to run. Pick one:
+
+**Option A — local MongoDB** (best for a VPS / your own PC):
+```bash
+# install mongod (Ubuntu/Debian: https://www.mongodb.com/docs/manual/administration/install-on-linux/)
+# or with Docker:
+docker run -d --name mongo -p 27017:27017 mongo
+# then in backend/.env:
+MONGODB_URI=mongodb://127.0.0.1:27017/uzair-site
+```
+
+**Option B — MongoDB Atlas (free tier, no install):**
+1. Create a free cluster at https://cloud.mongodb.com
+2. Database Access → add a database user (username + password)
+3. Network Access → Add IP Address → allow your IP (or `0.0.0.0/0` for testing)
+4. Clusters → Connect → Drivers → copy the connection string into `backend/.env`:
+   `MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>/<db>?retryWrites=true&w=majority`
+
+**Option C — no MongoDB installed (dev / tests only):**
+```bash
+npm run dev:mongo    # starts an in-memory MongoDB + the backend (tsx watch)
+npm run smoke:mongo  # build + in-memory MongoDB + full 28-check smoke test
+```
+This downloads a `mongod` binary once (~70 MB, cached) and runs it locally.
+Do not use it for production — the data disappears when the process stops.
+
+> **Old SQLite data does NOT carry over.** MongoDB starts with an empty
+> database. To copy the old `backend/data/app.sqlite` data once (users,
+> transactions, activations, top-ups, referrals), run:
+> `MONGODB_URI=<your uri> npm run migrate` (safe to re-run; already-migrated
+> rows are skipped).
 
 ## How to run
 
 ```bash
 cd backend
-cp .env.example .env   # then edit JWT_SECRET for anything beyond local dev
+cp .env.example .env   # then edit JWT_SECRET + MONGODB_URI
 npm install
-npm run dev            # tsx watch — http://localhost:4000
+npm run dev            # tsx watch — http://localhost:4000 (needs MongoDB, see above)
+# or: npm run dev:mongo  (in-memory MongoDB, no install needed)
 # or production:
 npm run build
 npm start              # node dist/index.js
@@ -42,7 +79,7 @@ npm run dev                        # http://localhost:3000
 | --- | --- | --- |
 | `PORT` | `4000` | Backend port |
 | `JWT_SECRET` | (dev fallback) | **Change in production** — long random secret |
-| `DATABASE_PATH` | `./data/app.sqlite` | SQLite file (gitignored) |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/uzair-site` | MongoDB connection string (local mongod or Atlas) — see "Database" above |
 | `FRONTEND_URL` | `http://localhost:3000` | Allowed CORS origin, referral links |
 | `BACKEND_PUBLIC_URL` | `http://localhost:4000` | Base for per-number API links (`/a/<token>`) |
 | `SMS_PROVIDER` | `simulated` | `simulated` = random 6-digit codes, no real SMS; `icksms` = real icksms.com numbers |

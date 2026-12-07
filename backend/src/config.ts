@@ -11,7 +11,9 @@ export const config = {
       console.warn("[backend] WARNING: JWT_SECRET not set, using an ephemeral dev secret. Set JWT_SECRET in backend/.env.");
       return crypto.randomBytes(32).toString("hex");
     })(),
-  databasePath: process.env.DATABASE_PATH || "./data/app.sqlite",
+  // MongoDB (Mongoose). Local mongod: mongodb://127.0.0.1:27017/uzair-site
+  // MongoDB Atlas: mongodb+srv://<user>:<password>@<cluster>/<db>?retryWrites=true&w=majority
+  mongodbUri: process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/uzair-site",
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:3000",
   backendPublicUrl: process.env.BACKEND_PUBLIC_URL || `http://localhost:${process.env.PORT || 4000}`,
   smsProvider: process.env.SMS_PROVIDER || "simulated",

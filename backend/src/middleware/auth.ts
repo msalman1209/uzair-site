@@ -8,33 +8,40 @@ export interface AuthedRequest extends Request {
   user?: UserRow;
 }
 
-export function requireAuth(req: AuthedRequest, _res: Response, next: NextFunction) {
+export async function requireAuth(req: AuthedRequest, _res: Response, next: NextFunction) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) return next(unauthorized("Missing Authorization header"));
   try {
     const payload = jwt.verify(token, config.jwtSecret) as { sub: string };
-    const user = getUserById(payload.sub);
+    const user = await getUserById(payload.sub);
     if (!user) return next(unauthorized("Account not found"));
     req.user = user;
     next();
-  } catch {
-    return next(unauthorized("Invalid or expired token"));
+  } catch (e) {
+    // JsonWebTokenError covers both invalid and expired tokens
+    // (TokenExpiredError extends it).
+    if (e instanceof jwt.JsonWebTokenError) return next(unauthorized("Invalid or expired token"));
+    return next(e);
   }
 }
 
 /** API-key auth for the public /api/v1 API: X-API-Key header or ?api_key= (or ?key=). */
-export function requireApiKey(req: AuthedRequest, _res: Response, next: NextFunction) {
+export async function requireApiKey(req: AuthedRequest, _res: Response, next: NextFunction) {
   const key =
     (req.headers["x-api-key"] as string | undefined) ||
     (req.query.api_key as string | undefined) ||
     (req.query.key as string | undefined) ||
     "";
   if (!key) return next(unauthorized("Missing API key (X-API-Key header or ?api_key=)"));
-  const user = getUserByApiKey(key);
-  if (!user) return next(unauthorized("Invalid API key"));
-  req.user = user;
-  next();
+  try {
+    const user = await getUserByApiKey(key);
+    if (!user) return next(unauthorized("Invalid API key"));
+    req.user = user;
+    next();
+  } catch (e) {
+    return next(e);
+  }
 }
 
 export function signToken(userId: string): string {

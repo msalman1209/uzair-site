@@ -28,7 +28,7 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
 
 All dashboard state lives in a React context (`lib/store.tsx`). When the Node.js
 backend is running, the backend is the source of truth (accounts, wallet,
-numbers, API keys, referrals are stored in SQLite); if the backend is offline,
+numbers, API keys, referrals are stored in MongoDB); if the backend is offline,
 the store falls back to its local `localStorage` demo (`uzair-site-store-v1`).
 
 ## Backend (Node.js)
@@ -36,8 +36,11 @@ the store falls back to its local `localStorage` demo (`uzair-site-store-v1`).
 A separate Express + TypeScript backend lives in `backend/` — see
 [`backend/README.md`](backend/README.md) for the full endpoint list.
 
-- **Stack:** Node.js 24, Express, TypeScript, SQLite (`node:sqlite`, file DB at
-  `backend/data/app.sqlite`), bcrypt password hashing, JWT auth (7 days).
+- **Stack:** Node.js 24, Express, TypeScript, MongoDB (Mongoose), bcrypt password
+  hashing, JWT auth (7 days). The backend needs MongoDB: local `mongod`, a free
+  MongoDB Atlas cluster (`MONGODB_URI` in `backend/.env`), or `npm run dev:mongo`
+  for an in-memory MongoDB (dev/tests only). Old SQLite data does NOT carry over
+  (see `backend/README.md` → Database; `npm run migrate` copies it once).
 - **Run both servers:**
   ```bash
   cd backend && npm install && npm run dev   # http://localhost:4000
@@ -52,8 +55,9 @@ A separate Express + TypeScript backend lives in `backend/` — see
   public API (`GET /api/v1/numbers`, `GET /api/v1/numbers/:id/sms`,
   per-number `/a/<token>` links), and 5% referral commission credited when a
   referred user buys.
-- **Test it:** `cd backend && npm run smoke` (28 end-to-end checks against a
-  running backend).
+- **Test it:** `cd backend && npm run smoke:mongo` (28 end-to-end checks against a
+  fresh in-memory MongoDB — no MongoDB install needed), or `npm run smoke`
+  against a running backend with MongoDB configured.
 
 ## Demo nature — important
 
@@ -73,5 +77,5 @@ npm start       # serve the production build
 ## Tech
 
 Next.js 14 (App Router), TypeScript, Tailwind CSS 3, React 18, Inter font.
-Backend: Node.js 24 + Express + TypeScript + SQLite (`node:sqlite`), bcrypt,
+Backend: Node.js 24 + Express + TypeScript + MongoDB (Mongoose), bcrypt,
 JWT. No external APIs.

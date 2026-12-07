@@ -1,21 +1,25 @@
 import { Router } from "express";
-import { db, addTransaction, getUserById, type TopupRow, type TxRow } from "../db";
+import { TopUp, Transaction, User, addTransaction, getUserById, type TopupRow } from "../db";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
-import { badRequest, newId, notFound, round2 } from "../utils";
+import { badRequest, notFound, round2 } from "../utils";
 import { TOPUP_METHODS, isTopupMethod, normaliseMethod, verifyTopupPayment } from "../services/payments";
 
 const router = Router();
 
-router.get("/", requireAuth, (req: AuthedRequest, res) => {
-  const user = getUserById(req.user!.id)!;
-  const txs = db.prepare("SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC").all(user.id) as unknown as TxRow[];
-  res.json({
-    balance: round2(user.balance),
-    transactions: txs.map((t) => ({ id: t.id, type: t.type, amount: t.amount, desc: t.description, date: t.created_at })),
-  });
+router.get("/", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = await getUserById(req.user!.id);
+    const txs = await Transaction.find({ user_id: user!.id }).sort({ created_at: -1 }).lean();
+    res.json({
+      balance: round2(user!.balance),
+      transactions: txs.map((t) => ({ id: t.id, type: t.type, amount: t.amount, desc: t.description, date: t.created_at })),
+    });
+  } catch (e) {
+    next(e);
+  }
 });
 
-router.post("/topup", requireAuth, (req: AuthedRequest, res, next) => {
+router.post("/topup", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const { amount, method } = req.body || {};
     const value = Number(amount);
@@ -34,9 +38,7 @@ router.post("/topup", requireAuth, (req: AuthedRequest, res, next) => {
       created_at: Date.now(),
       confirmed_at: null,
     };
-    db.prepare("INSERT INTO topups (id, user_id, amount, method, address, status, created_at, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-      topup.id, topup.user_id, topup.amount, topup.method, topup.address, topup.status, topup.created_at, topup.confirmed_at,
-    );
+    await TopUp.create(topup);
     res.status(201).json({
       id: topup.id,
       amount: topup.amount,
@@ -55,7 +57,7 @@ router.post("/topup", requireAuth, (req: AuthedRequest, res, next) => {
 
 router.post("/topup/:id/confirm", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
-    const topup = db.prepare("SELECT * FROM topups WHERE id = ?").get(req.params.id) as unknown as TopupRow | undefined;
+    const topup = await TopUp.findOne({ id: req.params.id }).lean();
     if (!topup || topup.user_id !== req.user!.id) throw notFound("Top-up not found");
     if (topup.status !== "pending") throw badRequest("Top-up has already been confirmed");
     // Demo simulation: in production verifyTopupPayment() would check the
@@ -63,20 +65,30 @@ router.post("/topup/:id/confirm", requireAuth, async (req: AuthedRequest, res, n
     const verified = await verifyTopupPayment(topup.id);
     if (!verified) throw badRequest("Payment could not be verified");
     const now = Date.now();
-    db.prepare("UPDATE topups SET status = 'confirmed', confirmed_at = ? WHERE id = ?").run(now, topup.id);
-    const user = getUserById(req.user!.id)!;
-    const balance = round2(user.balance + topup.amount);
-    db.prepare("UPDATE users SET balance = ? WHERE id = ?").run(balance, user.id);
-    addTransaction(user.id, "topup", topup.amount, `Top-up via ${TOPUP_METHODS[topup.method as keyof typeof TOPUP_METHODS]?.label || topup.method} (demo)`);
+    // Confirm atomically: only a still-pending top-up can be confirmed, so a
+    // double-confirm can never credit twice.
+    const confirmed = await TopUp.findOneAndUpdate(
+      { id: topup.id, status: "pending" },
+      { $set: { status: "confirmed", confirmed_at: now } },
+      { returnDocument: "after" },
+    ).lean();
+    if (!confirmed) throw badRequest("Top-up has already been confirmed");
+    const user = await User.findOneAndUpdate(
+      { id: req.user!.id },
+      { $inc: { balance: topup.amount } },
+      { returnDocument: "after" },
+    ).lean();
+    const balance = round2(user!.balance);
+    await addTransaction(user!.id, "topup", topup.amount, `Top-up via ${TOPUP_METHODS[topup.method as keyof typeof TOPUP_METHODS]?.label || topup.method} (demo)`);
     res.json({ id: topup.id, status: "confirmed", amount: topup.amount, balance });
   } catch (e) {
     next(e);
   }
 });
 
-router.get("/topup/:id", requireAuth, (req: AuthedRequest, res, next) => {
+router.get("/topup/:id", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
-    const topup = db.prepare("SELECT * FROM topups WHERE id = ?").get(req.params.id) as unknown as TopupRow | undefined;
+    const topup = await TopUp.findOne({ id: req.params.id }).lean();
     if (!topup || topup.user_id !== req.user!.id) throw notFound("Top-up not found");
     res.json({ id: topup.id, amount: topup.amount, method: topup.method, address: topup.address, status: topup.status, createdAt: topup.created_at, confirmedAt: topup.confirmed_at });
   } catch (e) {
