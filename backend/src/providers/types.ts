@@ -42,11 +42,13 @@ export interface ProviderSms {
 
 export type ProviderErrorKind =
   | "auth" // 401 — bad/missing API key
+  | "forbidden" // 403 — key valid but not allowed (not your resource, risk-control pause)
   | "insufficient_provider_balance" // 402 — provider account (USDT) too low
   | "no_stock" // provider has no number for this service/country right now
   | "rate_limited" // 429 — provider rate limit
   | "not_found" // 404 — activation id unknown to the provider
   | "bad_request" // 400 — bad parameters
+  | "not_supported" // the provider has no such operation (e.g. icksms has no cancel)
   | "unavailable"; // network error, timeout, 5xx, unexpected payload
 
 /**

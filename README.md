@@ -94,7 +94,7 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | `MONGODB_URI` | Your MongoDB Atlas connection string, e.g. `mongodb+srv://<user>:<password>@<cluster>/<db>?retryWrites=true&w=majority` |
      | `JWT_SECRET` | A long random secret — generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Required on Vercel**: without it every cold start invents a new secret and all users get logged out. |
      | `SMS_PROVIDER` | `simulated` (default) or `icksms` |
-     | `ICKSMS_API_KEY` | Only if `SMS_PROVIDER=icksms` — generate it on the icksms dashboard API page |
+     | `ICKSMS_API_KEY` | Only if `SMS_PROVIDER=icksms` — generate it on the icksms API docs page (https://icksms.com/app/apidoc, "你的 API Key" card → Generate/Reset) |
      | `ICKSMS_BASE_URL` | `https://icksms.com` (default) |
      | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
      | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |

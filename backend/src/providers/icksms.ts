@@ -7,56 +7,69 @@ import { ProviderError, type ProviderErrorKind } from "./types";
  * The reseller API is a separate product and is NOT wired here; it will be
  * added later as its own provider (see providers/registry.ts).
  *
- * What is known from icksms's logged-in API page (screenshot, 2026-12-02):
+ * Endpoints below are the REAL ones, taken from the official API docs page
+ * https://icksms.com/app/apidoc (last updated 2026-12-05, 21 customer APIs).
+ * The old guessed /api/v1/... paths were all wrong (they 404) and are gone.
+ *
+ * What the docs say:
  * - API domain https://icksms.com; auth via `X-Api-Key` request header
  *   (HTTP Basic email+password is also supported, we do not use it).
- * - Endpoints live under /api/v1/...
  * - Responses are JSON: success `{"ok":true,...}`, failure
  *   `{"detail":"reason"}` + the HTTP status code.
  * - Amounts are USDT, returned as a number.
- * - Rate limit: 20 requests/second per IP (short bursts of 40 more) and up to
+ * - Rate limit: 20 requests/second per IP (short bursts of 40) and up to
  *   20 concurrent connections; beyond that the API returns 429. Abnormal
  *   spending can pause ordering.
  * - Charged only when numbers are issued; failed requests are free; 402 when
  *   the provider balance is insufficient.
  * - Numbers are US T-Mobile real physical SIMs (Non-VoIP), 2–30 day rentals,
  *   SMS auto-synced to the icksms dashboard.
- *
- * What is NOT known (full API docs are behind the icksms login, not public):
- * the exact endpoint paths and parameter/field names below. Every path and
- * field name in this file is a CONVENTIONAL GUESS until it is confirmed
- * against the icksms API docs page — each one is marked VERIFY. If a path is
- * wrong the provider answers 404 (or 401); the verify script
- * (scripts/verify-provider.mjs) reports that with a hint instead of crashing.
- * The key itself is NEVER logged and NEVER returned in any API response.
+ * - There is NO dedicated balance endpoint: balance comes from
+ *   GET /api/open/stock as `balance_usdt` (buy responses carry it too).
+ * - There is NO dedicated countries endpoint: countries are derived from
+ *   the market rows.
+ * - There is NO cancel endpoint. POST /api/open/change (swap) is CLOSED and
+ *   answers 403 ("no self-service swapping"). icksms numbers are charged on
+ *   order and cannot be cancelled or refunded by us — cancelActivation
+ *   therefore always throws `not_supported`, and the backend refunds only on
+ *   provider confirmation, so a cancel attempt fails gracefully with no
+ *   refund. See backend/README.md ("No cancellation on icksms").
+ * - POST /api/open/renew exists (8 USDT/number, +30 days) but our
+ *   NumberProvider interface has no renew and there is no route/UI for it —
+ *   not implemented, recorded in backend/README.md for later.
+ * - The key itself is NEVER logged and NEVER returned in any API response.
  */
 
+/**
+ * Real endpoints (confirmed from https://icksms.com/app/apidoc, 2026-12-05).
+ * NOTE: there is deliberately no cancel entry — icksms has no cancel
+ * endpoint, so cancelActivation() throws `not_supported` instead of calling
+ * anything.
+ */
 export const ENDPOINTS = {
-  /* VERIFY against the icksms API docs page — initial value is a conventional guess */
-  balance: "/api/v1/balance",
-  /* VERIFY against the icksms API docs page — initial value is a conventional guess */
-  services: "/api/v1/services",
-  /* VERIFY against the icksms API docs page — initial value is a conventional guess */
-  countries: "/api/v1/countries",
-  /* VERIFY against the icksms API docs page — initial value is a conventional guess */
-  rentNumber: "/api/v1/numbers",
-  /* VERIFY against the icksms API docs page — initial value is a conventional guess */
-  getNumber: "/api/v1/numbers/:id",
-  /* VERIFY against the icksms API docs page — initial value is a conventional guess */
-  getSms: "/api/v1/numbers/:id/sms",
-  /* VERIFY against the icksms API docs page — initial value is a conventional guess */
-  cancelNumber: "/api/v1/numbers/:id/cancel",
+  /** GET — no dedicated balance endpoint; balance_usdt lives here. */
+  balance: "/api/open/stock",
+  /** GET /api/v1/projects/market — rows[] with price_tiers[]. */
+  services: "/api/v1/projects/market",
+  /** POST /api/open/buy — item_key MUST be a price_tiers[].item_key. */
+  rentNumber: "/api/open/buy",
+  /** GET /api/open/code — params: number OR order_id, wait 0–30. */
+  getSms: "/api/open/code",
+  /** GET /api/open/numbers — list; used to look up one order's details. */
+  getNumber: "/api/open/numbers",
 } as const;
 
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Min gap between provider calls (~10/sec max — well under the 20/sec limit). */
 const MIN_CALL_GAP_MS = 100;
+/** Max wait (seconds) on GET /api/open/code per poll — keep small so we never
+ * hold one of the 20 concurrent connections long; our backend polls on read. */
+const CODE_WAIT_SECONDS = 5;
 
 /**
  * Map our catalog service names to the provider's service slug.
- * Exact slugs must be confirmed from the icksms docs; the rule below
- * (lowercase, spaces/punctuation -> "-") covers most names, with explicit
- * overrides where the naive slug would be wrong.
+ * The market rows carry `name` (e.g. "WhatsApp") and `project` (the slug);
+ * matching is done by slug on either field (see serviceMatches below).
  */
 const SERVICE_SLUG_OVERRIDES: Record<string, string> = {
   "X (Twitter)": "twitter",
@@ -73,8 +86,162 @@ export function toServiceSlug(serviceName: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-function pathWithId(template: string, id: string): string {
-  return template.replace(":id", encodeURIComponent(id));
+/**
+ * Country aliases for matching a market row's `country` (a name like "USA"
+ * or "United States") against our ISO country code. The market's country
+ * param is a fuzzy name filter, so exact icksms spellings are not relied on.
+ */
+const COUNTRY_ALIASES: Record<string, string[]> = {
+  US: ["united states", "usa", "us", "america", "united states of america"],
+  GB: ["united kingdom", "uk", "gb", "great britain", "england"],
+  CA: ["canada", "ca"],
+  IN: ["india", "in"],
+  PK: ["pakistan", "pk"],
+  DE: ["germany", "de", "deutschland"],
+  FR: ["france", "fr"],
+  NL: ["netherlands", "nl", "holland"],
+  BR: ["brazil", "br", "brasil"],
+  NG: ["nigeria", "ng"],
+  ID: ["indonesia", "id"],
+  PH: ["philippines", "ph"],
+  AU: ["australia", "au"],
+  TR: ["turkey", "tr", "turkiye", "türkiye"],
+  UA: ["ukraine", "ua"],
+};
+
+function countryMatches(rowCountry: string | undefined, isoCode: string): boolean {
+  if (!rowCountry) return false;
+  const row = rowCountry.trim().toLowerCase();
+  if (!row) return false;
+  if (row === isoCode.toLowerCase()) return true;
+  const aliases = COUNTRY_ALIASES[isoCode.toUpperCase()] ?? [];
+  if (aliases.includes(row)) return true;
+  // Fuzzy: either side contains the other (covers "USA" vs "United States"
+  // via the alias list, and spellings like "United States of America").
+  return aliases.some((a) => row.includes(a) || a.includes(row));
+}
+
+function serviceMatches(row: MarketRow, slug: string, serviceName: string): boolean {
+  if (toServiceSlug(row.name) === slug) return true;
+  if (row.project && toServiceSlug(row.project) === slug) return true;
+  return row.name.trim().toLowerCase() === serviceName.trim().toLowerCase();
+}
+
+/** One market row from GET /api/v1/projects/market. */
+interface MarketTier {
+  item_key: string;
+  name?: string;
+  days?: number;
+  unit_price: number;
+  stock_available?: number;
+  is_available?: boolean;
+}
+
+interface MarketRow {
+  item_key: string;
+  name: string;
+  description?: string;
+  unit_price?: number;
+  stock_available?: number;
+  currency?: string;
+  country?: string;
+  project?: string;
+  price_tiers?: MarketTier[];
+}
+
+function parseMarketRows(payload: unknown): MarketRow[] {
+  const obj = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+  const raw = Array.isArray(obj.rows) ? obj.rows : [];
+  const rows: MarketRow[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object") continue;
+    const row = r as Record<string, unknown>;
+    if (typeof row.item_key !== "string" || typeof row.name !== "string") continue;
+    const tiers = Array.isArray(row.price_tiers)
+      ? (row.price_tiers as Record<string, unknown>[])
+          .filter((t) => t && typeof t === "object" && typeof t.item_key === "string" && typeof t.unit_price === "number")
+          .map((t) => ({
+            item_key: t.item_key as string,
+            name: typeof t.name === "string" ? t.name : undefined,
+            days: typeof t.days === "number" ? t.days : undefined,
+            unit_price: t.unit_price as number,
+            stock_available: typeof t.stock_available === "number" ? t.stock_available : undefined,
+            is_available: typeof t.is_available === "boolean" ? t.is_available : undefined,
+          }))
+      : [];
+    rows.push({
+      item_key: row.item_key,
+      name: row.name,
+      description: typeof row.description === "string" ? row.description : undefined,
+      unit_price: typeof row.unit_price === "number" ? row.unit_price : undefined,
+      stock_available: typeof row.stock_available === "number" ? row.stock_available : undefined,
+      currency: typeof row.currency === "string" ? row.currency : undefined,
+      country: typeof row.country === "string" ? row.country : undefined,
+      project: typeof row.project === "string" ? row.project : undefined,
+      price_tiers: tiers,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Pick the tier to order for a (service, country).
+ *
+ * Choice + reasoning: the CHEAPEST available tier. Our users buy a number
+ * for one OTP (20-minute code window), so a longer rental buys nothing they
+ * need — the cheapest tier (usually the shortest rental) keeps our provider
+ * cost lowest, and what our user pays is the catalog retail price anyway.
+ * Ties (same price) go to the LONGER rental — strictly more value for the
+ * same money. Tiers flagged unavailable or with zero stock are skipped.
+ */
+function findCheapestTier(
+  rows: MarketRow[],
+  service: string,
+  countryCode: string,
+): { itemKey: string; unitPrice: number; days: number | null; rowName: string } {
+  const slug = toServiceSlug(service);
+  const matched = rows.filter((r) => serviceMatches(r, slug, service) && countryMatches(r.country, countryCode));
+  if (matched.length === 0) {
+    throw new ProviderError("no_stock", 409, `icksms has no ${service} numbers for ${countryCode} right now`);
+  }
+  const tiers: { itemKey: string; unitPrice: number; days: number | null; rowName: string }[] = [];
+  for (const row of matched) {
+    for (const t of row.price_tiers ?? []) {
+      if (t.is_available === false) continue;
+      if (typeof t.stock_available === "number" && t.stock_available <= 0) continue;
+      tiers.push({ itemKey: t.item_key, unitPrice: t.unit_price, days: t.days ?? null, rowName: row.name });
+    }
+  }
+  if (tiers.length === 0) {
+    throw new ProviderError(
+      "no_stock",
+      409,
+      `icksms lists ${service} for ${countryCode} but no rental tier is available right now`,
+    );
+  }
+  tiers.sort((a, b) => a.unitPrice - b.unitPrice || (b.days ?? 0) - (a.days ?? 0));
+  return tiers[0];
+}
+
+/**
+ * Idempotency id for POST /api/open/buy: unique 8–64 chars from
+ * [A-Za-z0-9._:-]. The same id within 180s replays the original order
+ * without a double charge; reuse after 180s returns 409 — so every order
+ * gets a fresh id and ids are never reused.
+ */
+function generateClientRequestId(): string {
+  const rand = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+  return `ick-${Date.now().toString(36)}-${rand}`;
+}
+
+/** Append query params to a path (skips undefined/empty values). */
+function withQuery(path: string, params: Record<string, string | number | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "") q.set(k, String(v));
+  }
+  const s = q.toString();
+  return s ? `${path}?${s}` : path;
 }
 
 /** Pick the first present field (by name) from a loosely-shaped payload. */
@@ -97,6 +264,32 @@ function asMsEpoch(v: unknown): number | null {
   if (n === null) return null;
   // Providers report expiry as seconds or ms; normalise to ms.
   return n < 1e12 ? n * 1000 : n;
+}
+
+/** Parse an ISO date string to a ms epoch, or null. */
+function parseIsoDate(v: unknown): number | null {
+  if (typeof v !== "string" || !v) return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Pull a 4–8 digit OTP out of a /api/open/code payload. The docs example is
+ * truncated after `has_sms`, so check the candidate code fields first, then
+ * fall back to extracting digits from the raw SMS text.
+ */
+function parseSmsCode(data: Record<string, unknown>): string | null {
+  const direct = pickField(data, ["code", "latest_code", "sms_code", "otp"]);
+  if (typeof direct === "string" || typeof direct === "number") {
+    const s = String(direct).trim();
+    if (/^\d{4,8}$/.test(s)) return s;
+  }
+  const text = pickField(data, ["latest_sms", "sms", "message", "text"]);
+  if (typeof text === "string") {
+    const m = text.match(/\b(\d{4,8})\b/);
+    if (m) return m[1];
+  }
+  return null;
 }
 
 export class IckSmsProvider implements NumberProvider {
@@ -192,94 +385,152 @@ export class IckSmsProvider implements NumberProvider {
     const retryAfter = res.headers.get("retry-after");
     const retryAfterMs = retryAfter ? Number(retryAfter) * 1000 : undefined;
     let kind: ProviderErrorKind;
-    if (status === 401 || status === 403) kind = "auth";
+    if (status === 401) kind = "auth";
+    else if (status === 403) kind = "forbidden";
     else if (status === 402) kind = "insufficient_provider_balance";
     else if (status === 404) kind = "not_found";
+    else if (status === 409) kind = "no_stock";
     else if (status === 429) kind = "rate_limited";
     else if (status === 400) kind = "bad_request";
     else if (status >= 500) kind = "unavailable";
     else kind = "unavailable";
-    // 404 on a rent call usually means "no number available" at this provider.
     return new ProviderError(kind, status, msg, Number.isFinite(retryAfterMs) ? retryAfterMs : undefined);
   }
 
+  private async fetchMarketRows(): Promise<MarketRow[]> {
+    const data = await this.request<Record<string, unknown>>(ENDPOINTS.services);
+    return parseMarketRows(data);
+  }
+
+  /**
+   * Balance in USDT. There is no dedicated balance endpoint — the balance
+   * comes from GET /api/open/stock as `balance_usdt`.
+   */
   async getBalance(): Promise<number> {
     const data = await this.request<Record<string, unknown>>(ENDPOINTS.balance);
-    // Field name is a guess — VERIFY: balance may be reported as `balance`, `amount` or `usdt`.
-    const balance = asNumber(pickField(data, ["balance", "amount", "usdt", "available"]));
+    const balance = asNumber(pickField(data, ["balance_usdt", "balance", "usdt", "available"]));
     if (balance === null) {
-      throw new ProviderError("unavailable", 502, "icksms balance response had no usable balance field — check the API docs field name");
+      throw new ProviderError("unavailable", 502, "icksms stock response had no usable balance_usdt field");
     }
     return balance;
   }
 
-  async listServices(): Promise<unknown> {
-    return this.request(ENDPOINTS.services);
+  /**
+   * Raw market payload from GET /api/v1/projects/market. Optional `country`
+   * is passed through as the API's fuzzy name filter (e.g. "USA").
+   */
+  async listServices(country?: string): Promise<unknown> {
+    const path = country ? withQuery(ENDPOINTS.services, { country }) : ENDPOINTS.services;
+    return this.request(path);
   }
 
+  /**
+   * There is no dedicated countries endpoint — the distinct countries are
+   * derived from the market rows.
+   */
   async listCountries(): Promise<unknown> {
-    return this.request(ENDPOINTS.countries);
+    const rows = await this.fetchMarketRows();
+    const countries = [...new Set(rows.map((r) => (r.country || "").trim()).filter(Boolean))];
+    return countries.sort((a, b) => a.localeCompare(b));
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {
-    // Body field names are guesses — VERIFY against the icksms docs page.
-    // `service` uses the provider slug (see toServiceSlug); `country` is the
-    // ISO code (e.g. "US"); `server` is our server id so rentals land on the
-    // right icksms product (Real Sim / API Server / Area Code / Global OTP).
+    // Orders MUST use a price_tiers[].item_key (the outer item_key /
+    // unit_price are project info only), so resolve the service + country to
+    // the cheapest available tier first, then buy that tier.
+    const rows = await this.fetchMarketRows();
+    const tier = findCheapestTier(rows, input.service, input.countryCode);
     const data = await this.request<Record<string, unknown>>(ENDPOINTS.rentNumber, {
       method: "POST",
-      body: { service: toServiceSlug(input.service), country: input.countryCode, server: input.serverId },
+      body: {
+        item_key: tier.itemKey,
+        quantity: 1,
+        // Idempotency: a fresh id per order; same id within 180s would replay
+        // the original order, reuse after 180s returns 409.
+        client_request_id: generateClientRequestId(),
+      },
     });
-    const id = pickField(data, ["id", "activation_id", "number_id", "order_id"]);
-    const number = pickField(data, ["number", "phone", "phone_number", "msisdn"]);
-    if (typeof id !== "string" || typeof number !== "string") {
+    const numbers = Array.isArray(data.numbers) ? data.numbers : [];
+    const first = (numbers[0] && typeof numbers[0] === "object" ? numbers[0] : {}) as Record<string, unknown>;
+    const orderId = data.order_id;
+    const number = pickField(first, ["number", "number_str", "phone", "phone_number"]);
+    if (typeof orderId !== "string" || typeof number !== "string") {
       throw new ProviderError(
         "unavailable",
         502,
-        "icksms rent response did not include a number id and phone number — check the API docs field names",
+        "icksms buy response did not include an order id and phone number",
       );
     }
+    const expiresAt = asMsEpoch(first.expires_at_ts) ?? parseIsoDate(first.expires_at);
+    // What the provider charged for this order (quantity 1).
+    const price = asNumber(pickField(data, ["charged_amount_usdt", "total_cost", "unit_price"])) ?? tier.unitPrice;
     return {
-      providerActivationId: id,
+      providerActivationId: orderId,
       number,
-      expiresAt: asMsEpoch(pickField(data, ["expires_at", "expiresAt", "valid_until", "expires"])),
-      price: asNumber(pickField(data, ["price", "cost", "amount", "charged"])),
+      expiresAt,
+      price,
     };
   }
 
   async getSms(providerActivationId: string): Promise<ProviderSms> {
-    const data = await this.request<Record<string, unknown>>(pathWithId(ENDPOINTS.getSms, providerActivationId));
-    // Field names are guesses — VERIFY: the code may be `code`, `sms`, `otp` or `sms_code`.
-    const code = pickField(data, ["code", "sms", "otp", "sms_code", "verification_code"]);
-    if (typeof code === "string" && /^\d{4,8}$/.test(code.trim())) {
-      return { code: code.trim(), status: "received" };
+    // Our stored provider_activation_id is the icksms order_id, so look the
+    // code up by order_id. If the id was actually a phone number, retry once
+    // with the number param (the endpoint takes one of the two).
+    let data: Record<string, unknown>;
+    try {
+      data = await this.request<Record<string, unknown>>(
+        withQuery(ENDPOINTS.getSms, { order_id: providerActivationId, wait: CODE_WAIT_SECONDS }),
+      );
+    } catch (e) {
+      if (e instanceof ProviderError && e.kind === "not_found") {
+        data = await this.request<Record<string, unknown>>(
+          withQuery(ENDPOINTS.getSms, { number: providerActivationId, wait: CODE_WAIT_SECONDS }),
+        );
+      } else {
+        throw e;
+      }
     }
+    const code = parseSmsCode(data);
+    if (code) return { code, status: "received" };
+    if (data.has_sms === false) return { code: null, status: "waiting" };
     const status = typeof data.status === "string" ? data.status.toLowerCase() : "";
     if (status.includes("expir")) return { code: null, status: "expired" };
     if (status.includes("cancel")) return { code: null, status: "cancelled" };
-    if (status.includes("receiv") || status.includes("success") || status.includes("done")) {
-      // Provider says done but gave no readable code — treat as waiting and let
-      // the next poll surface it, rather than storing a bad code.
-      return { code: null, status: "waiting" };
-    }
     return { code: null, status: "waiting" };
   }
 
+  /**
+   * Number details for one order, via GET /api/open/numbers (a list
+   * endpoint — the matching item is picked out client-side). Used for status
+   * refreshes; the SMS code itself comes from getSms (/api/open/code).
+   */
   async getNumber(providerActivationId: string): Promise<Record<string, unknown>> {
-    return this.request<Record<string, unknown>>(pathWithId(ENDPOINTS.getNumber, providerActivationId));
+    const data = await this.request<Record<string, unknown>>(
+      withQuery(ENDPOINTS.getNumber, { limit: 100 }),
+    );
+    const items = Array.isArray(data.items) ? data.items : [];
+    const found = items.find((it) => {
+      const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
+      return o.order_id === providerActivationId || o.id === providerActivationId || o.orderId === providerActivationId;
+    });
+    if (!found || typeof found !== "object") {
+      throw new ProviderError("not_found", 404, `icksms has no number with order ${providerActivationId}`);
+    }
+    return found as Record<string, unknown>;
   }
 
-  async cancelActivation(providerActivationId: string): Promise<boolean> {
-    const data = await this.request<Record<string, unknown>>(pathWithId(ENDPOINTS.cancelNumber, providerActivationId), {
-      method: "POST",
-      body: {},
-    });
-    // ok:true (or an explicit cancelled status) means the provider confirmed.
-    if (data.ok === true) return true;
-    const status = typeof data.status === "string" ? data.status.toLowerCase() : "";
-    if (status.includes("cancel")) return true;
-    // ok:false would already have thrown in request(); reaching here with an
-    // unexpected payload means we cannot confirm the cancellation.
-    throw new ProviderError("unavailable", 502, "icksms cancel response did not confirm the cancellation");
+  async cancelActivation(_providerActivationId: string): Promise<boolean> {
+    // icksms has NO cancel endpoint (confirmed on the API docs page), and
+    // POST /api/open/change (swap) is CLOSED — it answers 403 "no
+    // self-service swapping". Numbers are charged on order and cannot be
+    // cancelled or refunded, so there is nothing to call here. The backend
+    // refunds only on provider confirmation, so the caller surfaces this
+    // message and gives no refund. See backend/README.md ("No cancellation
+    // on icksms") for the business decision this forces.
+    throw new ProviderError(
+      "not_supported",
+      400,
+      "icksms numbers cannot be cancelled or refunded — icksms has no cancel endpoint and charges on order",
+    );
   }
 }
