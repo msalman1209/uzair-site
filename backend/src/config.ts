@@ -23,6 +23,17 @@ export const config = {
   // and lives only in backend/.env on the operator's machine. Never log it.
   icksmsApiKey: process.env["ICK" + "SMS_API_KEY"] || "",
   icksmsBaseUrl: process.env["ICK" + "SMS_BASE_URL"] || "https://icksms.com",
+  // Wallet receiving addresses — YOUR OWN addresses, set in backend/.env
+  // (or Vercel env vars). A method with no address configured is not
+  // offered for top-ups at all, so no demo address is ever shown.
+  // USDT (TRC20) is the main one; BTC/ETH are optional.
+  walletUsdtTrc20Address: process.env.WALLET_USDT_TRC20_ADDRESS || "",
+  walletBtcAddress: process.env.WALLET_BTC_ADDRESS || "",
+  walletEthAddress: process.env.WALLET_ETH_ADDRESS || "",
+  // Admin key for approving/rejecting top-ups (POST /api/wallet/topup/:id/approve
+  // and /reject, header X-Admin-Key). Set a long random value in backend/.env;
+  // never share it or put it in chat. Until it is set, no top-up can be approved.
+  adminApiKey: process.env.ADMIN_API_KEY || "",
   // Per-server provider overrides. Empty = use SMS_PROVIDER above.
   // Values: simulated | icksms (more providers can be registered later).
   providerRealSim: process.env.SMS_PROVIDER_REAL_SIM || "",

@@ -5,9 +5,10 @@ accounts, wallet, numbers, API keys and referrals when it is running. The
 Next.js frontend (`../`) talks to it via `lib/api.ts`; if the backend is
 offline the frontend falls back to its local demo store.
 
-**Demo nature — important:** SMS codes are simulated and crypto top-ups are
-simulated. No real phone numbers, SMS provider, or payment processor are
-connected. See "What is still simulated" below.
+**Demo nature — important:** SMS codes are simulated. Crypto top-ups use your
+own configured receiving addresses and are credited only after you verify and
+approve the payment. No real phone numbers, SMS provider, or payment processor
+are connected. See "What is still simulated" below.
 
 ## Stack
 
@@ -123,11 +124,19 @@ curl -X POST http://localhost:4000/api/auth/register \
 
 ```
 GET  /api/wallet                    -> { balance, transactions: [{ id, type, amount, desc, date }] }
+GET  /api/wallet/methods            -> { methods: [{ id, label, address, note }] } (only methods with a configured address)
 POST /api/wallet/topup              { amount, method: USDT_TRC20|BTC|ETH }
-                                    -> 201 { id, amount, method, address, status: "pending" } (demo address)
-POST /api/wallet/topup/:id/confirm  -> { id, status: "confirmed", amount, balance } (demo: simulates payment arriving)
+                                    -> 201 { id, amount, method, address, status: "pending" } (your own configured address)
+POST /api/wallet/topup/:id/confirm  { txRef? } -> { id, status: "pending", ... } — user submits "I have paid"; NOTHING is credited
+POST /api/wallet/topup/:id/approve  (X-Admin-Key) -> { id, status: "confirmed", amount, balance } — operator verified the payment
+POST /api/wallet/topup/:id/reject   (X-Admin-Key) -> { id, status: "rejected", amount }
+GET  /api/wallet/topups/pending     (X-Admin-Key) -> { pending: [{ id, amount, method, txRef, userEmail, ... }] }
 GET  /api/wallet/topup/:id          -> top-up status
 ```
+
+Set the receiving addresses in `backend/.env` (`WALLET_USDT_TRC20_ADDRESS`, optional
+`WALLET_BTC_ADDRESS` / `WALLET_ETH_ADDRESS`) and the operator key (`ADMIN_API_KEY`).
+A method with no address configured is not offered at all — no demo address is ever shown.
 
 ### Catalog
 
@@ -302,7 +311,7 @@ No changes to routes, the database, or the frontend are needed.
 ```bash
 npm run smoke   # backend must be running; full curl-style end-to-end run
 # health -> register -> login -> me -> wallet -> catalog -> buy -> auto SMS (~8s)
-# -> simulate-sms -> cancel/refund -> top-up create+confirm -> regenerate key
+# -> simulate-sms -> cancel/refund -> top-up create+submit+approve -> regenerate key
 # -> public /api/v1 -> /a/:token -> referrals + 5% commission -> change-password
 
 npm run test:provider    # mocked icksms provider tests — no real network, no key, no purchases
@@ -351,10 +360,12 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   the icksms API docs page — each path is still marked VERIFY. Until then,
   every server falls back to simulated with a console warning. The reseller
   API is not connected (separate provider, later).
-- **Payments:** `src/services/payments.ts` — top-ups show a fixed demo deposit
-  address and the confirm step credits the wallet without any on-chain check.
-  A real gateway needs: per-top-up address generation, and transaction
-  verification (on-chain check or gateway webhook) in `verifyTopupPayment()`
-  before crediting. Never trust the client's "I have paid" click alone.
+- **Payments:** `src/services/payments.ts` — top-ups use the operator's own
+  receiving addresses from env (`WALLET_USDT_TRC20_ADDRESS`, etc.) and are
+  credited only after the operator verifies the payment and approves it
+  (`POST /api/wallet/topup/:id/approve` with `X-Admin-Key`). The user's
+  "I have paid" click only submits the payment for verification — it never
+  credits anything on its own. There is no on-chain check or gateway; the
+  operator's own check is the verification.
 - **Email:** forgot-password always returns 200 and sends nothing; a real mail
   provider + reset tokens would be needed for actual password resets.

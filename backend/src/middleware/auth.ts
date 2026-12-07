@@ -44,6 +44,16 @@ export async function requireApiKey(req: AuthedRequest, _res: Response, next: Ne
   }
 }
 
+/** Admin-key auth for operator-only actions (top-up approve/reject):
+ *  X-Admin-Key header must equal ADMIN_API_KEY from backend/.env.
+ *  Until ADMIN_API_KEY is set, every admin action is refused. */
+export function requireAdminKey(req: Request, _res: Response, next: NextFunction) {
+  const key = (req.headers["x-admin-key"] as string | undefined) || "";
+  if (!config.adminApiKey) return next(unauthorized("Admin key is not configured (set ADMIN_API_KEY in backend/.env)"));
+  if (!key || key !== config.adminApiKey) return next(unauthorized("Invalid admin key"));
+  next();
+}
+
 export function signToken(userId: string): string {
   return jwt.sign({ sub: userId }, config.jwtSecret, { expiresIn: "7d" });
 }
