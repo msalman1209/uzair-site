@@ -2,8 +2,8 @@ import express, { type NextFunction, type Request, type Response } from "express
 import cors from "cors";
 import helmet from "helmet";
 import { config } from "./config";
-import { initDb } from "./db";
-import { ApiError } from "./utils";
+import { connectDb } from "./db";
+import { ApiError, maskMongoUri } from "./utils";
 import authRoutes from "./routes/auth";
 import walletRoutes from "./routes/wallet";
 import catalogRoutes from "./routes/catalog";
@@ -15,6 +15,11 @@ import providersRoutes from "./routes/providers";
 import { providerStatusPerServer } from "./providers/registry";
 import { requireAuth } from "./middleware/auth";
 
+// NOTE: importing this module has no side effects — it only builds the
+// Express app. Nothing connects to MongoDB and nothing listens here, so a
+// serverless handler (or a test) can import the app and call connectDb()
+// itself. The standalone server is started by startServer() below, which
+// only runs when this file is the entry point (node dist/index.js / tsx watch).
 const app = express();
 
 app.use(helmet());
@@ -49,9 +54,10 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "Internal server error" });
 });
 
-initDb();
-
-if (require.main === module) {
+/** Standalone server entry point: connect to MongoDB, then listen. */
+export async function startServer() {
+  await connectDb();
+  console.log(`[backend] Database: MongoDB ${maskMongoUri(config.mongodbUri)}`);
   app.listen(config.port, () => {
     console.log(`[backend] NEXTPVA backend listening on http://localhost:${config.port}`);
     console.log(`[backend] SMS provider (default): ${config.smsProvider}`);
@@ -61,7 +67,15 @@ if (require.main === module) {
     if (config.smsProvider !== "simulated" && !config.icksmsApiKey) {
       console.warn("[backend] WARNING: SMS_PROVIDER is set but ICKSMS_API_KEY is empty — real numbers will fall back to simulated until the key is set in backend/.env.");
     }
-    console.log(`[backend] Database: ${config.databasePath}`);
+  });
+  return app;
+}
+
+if (require.main === module) {
+  startServer().catch((e) => {
+    console.error("[backend] Failed to connect to MongoDB:", e instanceof Error ? e.message : e);
+    console.error("[backend] Set MONGODB_URI in backend/.env (see .env.example) and make sure MongoDB is running.");
+    process.exit(1);
   });
 }
 

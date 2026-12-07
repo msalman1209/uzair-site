@@ -1,7 +1,17 @@
-import { DatabaseSync } from "node:sqlite";
-import fs from "node:fs";
-import path from "node:path";
+import mongoose, { Schema, type HydratedDocument, type Model } from "mongoose";
 import { config } from "./config";
+
+/**
+ * MongoDB data layer (Mongoose). Replaces the old SQLite (node:sqlite) layer.
+ *
+ * Field names and value shapes are kept identical to the old SQLite rows so
+ * every route/service behaves exactly as before: ids are UUID strings,
+ * balances are USD numbers, codes are 6-digit strings, timestamps are ms
+ * epoch numbers in `created_at` / `expires_at` / `confirmed_at`.
+ *
+ * The Mongo `_id` (ObjectId) exists on every document but is never exposed
+ * by the API — publicUser/publicActivation only return the `id` field.
+ */
 
 export interface UserRow {
   id: string;
@@ -12,7 +22,7 @@ export interface UserRow {
   referral_code: string;
   referred_by: string | null;
   api_key: string;
-  notifications: string; // JSON: { email, sms, lowBalance }
+  notifications: { email: boolean; sms: boolean; lowBalance: boolean };
   created_at: number;
 }
 
@@ -71,102 +81,144 @@ export interface ReferralRow {
   created_at: number;
 }
 
-const dbPath = path.resolve(config.databasePath);
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+const notificationsSchema = new Schema(
+  {
+    email: { type: Boolean, default: true },
+    sms: { type: Boolean, default: true },
+    lowBalance: { type: Boolean, default: false },
+  },
+  { _id: false },
+);
 
-export const db = new DatabaseSync(dbPath);
+const userSchema = new Schema<UserRow>({
+  id: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true },
+  password_hash: { type: String, required: true },
+  balance: { type: Number, required: true, default: 0 },
+  referral_code: { type: String, required: true, unique: true },
+  referred_by: { type: String, default: null },
+  api_key: { type: String, required: true, unique: true },
+  notifications: { type: notificationsSchema, default: () => ({}) },
+  created_at: { type: Number, required: true },
+});
 
-export function initDb() {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      balance REAL NOT NULL DEFAULT 0,
-      referral_code TEXT NOT NULL UNIQUE,
-      referred_by TEXT,
-      api_key TEXT NOT NULL UNIQUE,
-      notifications TEXT NOT NULL DEFAULT '{"email":true,"sms":true,"lowBalance":false}',
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS transactions (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      type TEXT NOT NULL,
-      amount REAL NOT NULL,
-      description TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS activations (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      service TEXT NOT NULL,
-      country TEXT NOT NULL,
-      country_code TEXT NOT NULL,
-      server TEXT NOT NULL,
-      server_name TEXT NOT NULL,
-      number TEXT NOT NULL,
-      price REAL NOT NULL,
-      status TEXT NOT NULL DEFAULT 'listening',
-      code TEXT,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      api_link TEXT NOT NULL,
-      api_token TEXT NOT NULL UNIQUE,
-      refundable INTEGER NOT NULL DEFAULT 1
-    );
-    CREATE TABLE IF NOT EXISTS topups (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      amount REAL NOT NULL,
-      method TEXT NOT NULL,
-      address TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending',
-      created_at INTEGER NOT NULL,
-      confirmed_at INTEGER
-    );
-    CREATE TABLE IF NOT EXISTS referrals (
-      id TEXT PRIMARY KEY,
-      referrer_id TEXT NOT NULL,
-      referred_user_id TEXT NOT NULL UNIQUE,
-      earned REAL NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_tx_user ON transactions(user_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_act_user ON activations(user_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_act_token ON activations(api_token);
-  `);
-  // Migration-safe: add provider columns to pre-existing DBs (no-ops when present).
-  const actCols = db.prepare("PRAGMA table_info(activations)").all() as { name: string }[];
-  const actNames = new Set(actCols.map((c) => c.name));
-  if (!actNames.has("provider")) db.exec("ALTER TABLE activations ADD COLUMN provider TEXT NOT NULL DEFAULT 'simulated'");
-  if (!actNames.has("provider_activation_id")) db.exec("ALTER TABLE activations ADD COLUMN provider_activation_id TEXT");
-  if (!actNames.has("provider_price")) db.exec("ALTER TABLE activations ADD COLUMN provider_price REAL");
-  if (!actNames.has("provider_expires_at")) db.exec("ALTER TABLE activations ADD COLUMN provider_expires_at INTEGER");
+const txSchema = new Schema<TxRow>({
+  id: { type: String, required: true, unique: true },
+  user_id: { type: String, required: true, index: true },
+  type: { type: String, required: true, enum: ["topup", "purchase", "refund", "referral"] },
+  amount: { type: Number, required: true },
+  description: { type: String, required: true },
+  created_at: { type: Number, required: true },
+});
+
+const activationSchema = new Schema<ActivationRow>({
+  id: { type: String, required: true, unique: true },
+  user_id: { type: String, required: true, index: true },
+  service: { type: String, required: true },
+  country: { type: String, required: true },
+  country_code: { type: String, required: true },
+  server: { type: String, required: true },
+  server_name: { type: String, required: true },
+  number: { type: String, required: true },
+  price: { type: Number, required: true },
+  status: { type: String, required: true, default: "listening", enum: ["listening", "received", "expired", "cancelled"] },
+  code: { type: String, default: null },
+  created_at: { type: Number, required: true },
+  expires_at: { type: Number, required: true },
+  api_link: { type: String, required: true },
+  api_token: { type: String, required: true, unique: true },
+  refundable: { type: Number, required: true, default: 1 },
+  provider: { type: String, required: true, default: "simulated" },
+  provider_activation_id: { type: String, default: null },
+  provider_price: { type: Number, default: null },
+  provider_expires_at: { type: Number, default: null },
+});
+
+const topupSchema = new Schema<TopupRow>({
+  id: { type: String, required: true, unique: true },
+  user_id: { type: String, required: true, index: true },
+  amount: { type: Number, required: true },
+  method: { type: String, required: true },
+  address: { type: String, required: true },
+  status: { type: String, required: true, default: "pending", enum: ["pending", "confirmed"] },
+  created_at: { type: Number, required: true },
+  confirmed_at: { type: Number, default: null },
+});
+
+const referralSchema = new Schema<ReferralRow>({
+  id: { type: String, required: true, unique: true },
+  referrer_id: { type: String, required: true, index: true },
+  referred_user_id: { type: String, required: true, unique: true },
+  earned: { type: Number, required: true, default: 0 },
+  created_at: { type: Number, required: true },
+});
+
+export const User: Model<UserRow> = mongoose.models.User || mongoose.model<UserRow>("User", userSchema);
+export const Transaction: Model<TxRow> = mongoose.models.Transaction || mongoose.model<TxRow>("Transaction", txSchema);
+export const Activation: Model<ActivationRow> =
+  mongoose.models.Activation || mongoose.model<ActivationRow>("Activation", activationSchema);
+export const TopUp: Model<TopupRow> = mongoose.models.TopUp || mongoose.model<TopupRow>("TopUp", topupSchema);
+export const Referral: Model<ReferralRow> =
+  mongoose.models.Referral || mongoose.model<ReferralRow>("Referral", referralSchema);
+
+/** Strip Mongoose internals (_id, __v) from a lean document. */
+export function cleanRow<T extends object>(doc: (T & { _id?: unknown; __v?: unknown }) | null): T | undefined {
+  if (!doc) return undefined;
+  const { _id: _ignoredId, __v: _ignoredV, ...rest } = doc as T & { _id?: unknown; __v?: unknown };
+  return rest as T;
 }
 
-export function getUserById(id: string): UserRow | undefined {
-  return db.prepare("SELECT * FROM users WHERE id = ?").get(id) as unknown as UserRow | undefined;
+/** Module-level cached connect promise: connectDb() is safe to call on every
+ *  request (e.g. from a serverless handler) — the first call connects, later
+ *  calls just await the same promise, and no reconnect happens per request. */
+let connectPromise: Promise<void> | null = null;
+
+/** Connect to MongoDB (once). Call before serving requests. */
+export async function connectDb(uri: string = config.mongodbUri): Promise<void> {
+  if (mongoose.connection.readyState === 1) return;
+  if (!connectPromise) {
+    connectPromise = (async () => {
+      await mongoose.connect(uri);
+      // Build the unique indexes (email, referral_code, api_key, api_token, ...).
+      await Promise.all([User.syncIndexes(), Transaction.syncIndexes(), Activation.syncIndexes(), TopUp.syncIndexes(), Referral.syncIndexes()]);
+    })().catch((e) => {
+      connectPromise = null; // let a later call retry
+      throw e;
+    });
+  }
+  await connectPromise;
 }
 
-export function getUserByEmail(email: string): UserRow | undefined {
-  return db.prepare("SELECT * FROM users WHERE email = ?").get(email.toLowerCase()) as unknown as UserRow | undefined;
+/** Backwards-compatible name for the old initDb() — now just connects. */
+export async function initDb(): Promise<void> {
+  await connectDb();
 }
 
-export function getUserByApiKey(key: string): UserRow | undefined {
-  return db.prepare("SELECT * FROM users WHERE api_key = ?").get(key) as unknown as UserRow | undefined;
+export async function disconnectDb(): Promise<void> {
+  connectPromise = null;
+  await mongoose.disconnect();
 }
 
-export function getUserByReferralCode(code: string): UserRow | undefined {
-  return db.prepare("SELECT * FROM users WHERE referral_code = ?").get(code.toUpperCase()) as unknown as UserRow | undefined;
+export async function getUserById(id: string): Promise<UserRow | undefined> {
+  return cleanRow<UserRow>(await User.findOne({ id }).lean());
 }
 
-export function addTransaction(userId: string, type: TxRow["type"], amount: number, description: string) {
+export async function getUserByEmail(email: string): Promise<UserRow | undefined> {
+  return cleanRow<UserRow>(await User.findOne({ email: email.toLowerCase() }).lean());
+}
+
+export async function getUserByApiKey(key: string): Promise<UserRow | undefined> {
+  return cleanRow<UserRow>(await User.findOne({ api_key: key }).lean());
+}
+
+export async function getUserByReferralCode(code: string): Promise<UserRow | undefined> {
+  return cleanRow<UserRow>(await User.findOne({ referral_code: code.toUpperCase() }).lean());
+}
+
+export async function addTransaction(userId: string, type: TxRow["type"], amount: number, description: string): Promise<string> {
   const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  db.prepare("INSERT INTO transactions (id, user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
-    id, userId, type, amount, description, Date.now(),
-  );
+  await Transaction.create({ id, user_id: userId, type, amount, description, created_at: Date.now() });
   return id;
 }
 
@@ -177,7 +229,7 @@ export function publicUser(u: UserRow) {
     email: u.email,
     balance: u.balance,
     referralCode: u.referral_code,
-    notifications: JSON.parse(u.notifications || "{}"),
+    notifications: u.notifications || { email: true, sms: true, lowBalance: false },
     createdAt: u.created_at,
   };
 }
@@ -200,3 +252,6 @@ export function publicActivation(a: ActivationRow) {
     refundable: a.refundable === 1,
   };
 }
+
+// Re-export the document type for call sites that need it.
+export type { HydratedDocument };

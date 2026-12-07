@@ -1,4 +1,4 @@
-import { db, publicActivation, type ActivationRow } from "../db";
+import { Activation, publicActivation, type ActivationRow } from "../db";
 import { randomCode } from "../utils";
 import { providerForServer } from "../providers/registry";
 import { ProviderError } from "../providers/types";
@@ -26,17 +26,17 @@ import { ProviderError } from "../providers/types";
  *   marks the activation expired.
  */
 
-function markReceived(row: ActivationRow, code: string): ActivationRow {
-  db.prepare("UPDATE activations SET status = 'received', code = ? WHERE id = ?").run(code, row.id);
+async function markReceived(row: ActivationRow, code: string): Promise<ActivationRow> {
+  await Activation.updateOne({ id: row.id }, { $set: { status: "received", code } });
   return { ...row, status: "received", code };
 }
 
-function markStatus(row: ActivationRow, status: "expired" | "cancelled"): ActivationRow {
-  db.prepare("UPDATE activations SET status = ? WHERE id = ?").run(status, row.id);
+async function markStatus(row: ActivationRow, status: "expired" | "cancelled"): Promise<ActivationRow> {
+  await Activation.updateOne({ id: row.id }, { $set: { status } });
   return { ...row, status };
 }
 
-function refreshSimulated(row: ActivationRow): ActivationRow {
+async function refreshSimulated(row: ActivationRow): Promise<ActivationRow> {
   const now = Date.now();
   if (now > row.expires_at) return markStatus(row, "expired");
   if (now - row.created_at > 7000) return markReceived(row, randomCode());
@@ -74,7 +74,7 @@ export async function refreshAndPublic(row: ActivationRow) {
 /**
  * Force one provider poll for a real activation (used by POST /:id/simulate-sms:
  * for real numbers this does NOT invent a code — it asks the provider now and
- * applies whatever the provider reports).
+ * applies whatever it reports).
  */
 export async function pollProviderSms(row: ActivationRow): Promise<ActivationRow> {
   if (row.status !== "listening") return row;

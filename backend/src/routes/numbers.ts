@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { config } from "../config";
-import { db, addTransaction, getUserById, publicActivation, type ActivationRow } from "../db";
+import { Activation, Referral, User, addTransaction, cleanRow, getUserById, publicActivation, type ActivationRow } from "../db";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { ApiError, badRequest, notFound, randomToken, round2 } from "../utils";
 import { COUNTRIES, SERVICES, priceFor, randomNumber, serverById } from "../data/catalog";
@@ -14,9 +14,9 @@ const AUTO_DELIVER_MS = 7000;
 const EXPIRY_MS = 20 * 60 * 1000;
 
 async function ownActivation(req: AuthedRequest, id: string): Promise<ActivationRow> {
-  const row = db.prepare("SELECT * FROM activations WHERE id = ?").get(id) as unknown as ActivationRow | undefined;
-  if (!row || row.user_id !== req.user!.id) throw notFound("Number not found");
-  return refreshActivation(row);
+  const doc = await Activation.findOne({ id }).lean();
+  if (!doc || doc.user_id !== req.user!.id) throw notFound("Number not found");
+  return refreshActivation(cleanRow<ActivationRow>(doc)!);
 }
 
 router.post("/buy", async (req: AuthedRequest, res, next) => {
@@ -33,7 +33,8 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
     // This is OUR retail price; what the provider charges us (USDT) is
     // recorded separately on the activation as provider_price.
     const price = priceFor(svc, server, country);
-    const user = getUserById(req.user!.id)!;
+    const user = await getUserById(req.user!.id);
+    if (!user) throw notFound("Account not found");
     if (round2(user.balance) < price)
       throw new ApiError(402, `Insufficient balance — this number costs $${price.toFixed(2)} and your balance is $${user.balance.toFixed(2)}`);
 
@@ -98,25 +99,17 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
       provider_price: providerPrice,
       provider_expires_at: providerExpiresAt,
     };
-    db.prepare(
-      "INSERT INTO activations (id, user_id, service, country, country_code, server, server_name, number, price, status, code, created_at, expires_at, api_link, api_token, refundable, provider, provider_activation_id, provider_price, provider_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(
-      activation.id, activation.user_id, activation.service, activation.country, activation.country_code,
-      activation.server, activation.server_name, activation.number, activation.price, activation.status,
-      activation.code, activation.created_at, activation.expires_at, activation.api_link, activation.api_token,
-      activation.refundable, activation.provider, activation.provider_activation_id, activation.provider_price,
-      activation.provider_expires_at,
-    );
-    db.prepare("UPDATE users SET balance = ? WHERE id = ?").run(round2(user.balance - price), user.id);
-    addTransaction(user.id, "purchase", -price, `${svc.name} number (${server.name})`);
+    await Activation.create(activation);
+    await User.updateOne({ id: user.id }, { $inc: { balance: -price } });
+    await addTransaction(user.id, "purchase", -price, `${svc.name} number (${server.name})`);
     // Referral: 5% of the spend goes to the referrer (if this user was referred).
     if (user.referred_by) {
       const commission = round2(price * 0.05);
-      const referrer = getUserById(user.referred_by);
+      const referrer = await getUserById(user.referred_by);
       if (referrer && commission > 0) {
-        db.prepare("UPDATE users SET balance = ? WHERE id = ?").run(round2(referrer.balance + commission), referrer.id);
-        db.prepare("UPDATE referrals SET earned = earned + ? WHERE referred_user_id = ?").run(commission, user.id);
-        addTransaction(referrer.id, "referral", commission, `Referral commission — ${user.email} bought ${svc.name}`);
+        await User.updateOne({ id: referrer.id }, { $inc: { balance: commission } });
+        await Referral.updateOne({ referred_user_id: user.id }, { $inc: { earned: commission } });
+        await addTransaction(referrer.id, "referral", commission, `Referral commission — ${user.email} bought ${svc.name}`);
       }
     }
     res.status(201).json({ activation: publicActivation(activation), autoDeliverInMs: AUTO_DELIVER_MS });
@@ -125,9 +118,14 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
   }
 });
 
-router.get("/", async (req: AuthedRequest, res) => {
-  const rows = db.prepare("SELECT * FROM activations WHERE user_id = ? ORDER BY created_at DESC").all(req.user!.id) as unknown as ActivationRow[];
-  res.json({ activations: await Promise.all(rows.map(refreshAndPublic)) });
+router.get("/", async (req: AuthedRequest, res, next) => {
+  try {
+    const docs = await Activation.find({ user_id: req.user!.id }).sort({ created_at: -1 }).lean();
+    const rows = docs.map((d) => cleanRow<ActivationRow>(d)!);
+    res.json({ activations: await Promise.all(rows.map(refreshAndPublic)) });
+  } catch (e) {
+    next(e);
+  }
 });
 
 router.get("/:id", async (req: AuthedRequest, res, next) => {
@@ -157,12 +155,11 @@ router.post("/:id/cancel", async (req: AuthedRequest, res, next) => {
         throw e;
       }
     }
-    db.prepare("UPDATE activations SET status = 'cancelled' WHERE id = ?").run(row.id);
-    const user = getUserById(req.user!.id)!;
-    db.prepare("UPDATE users SET balance = ? WHERE id = ?").run(round2(user.balance + row.price), user.id);
-    addTransaction(user.id, "refund", row.price, `Refund — ${row.service} number cancelled`);
-    const fresh = db.prepare("SELECT * FROM activations WHERE id = ?").get(row.id) as unknown as ActivationRow;
-    res.json({ activation: publicActivation(fresh), balance: round2(user.balance + row.price) });
+    await Activation.updateOne({ id: row.id }, { $set: { status: "cancelled" } });
+    const user = await User.findOneAndUpdate({ id: req.user!.id }, { $inc: { balance: row.price } }, { returnDocument: "after" }).lean();
+    await addTransaction(req.user!.id, "refund", row.price, `Refund — ${row.service} number cancelled`);
+    const fresh = cleanRow<ActivationRow>(await Activation.findOne({ id: row.id }).lean())!;
+    res.json({ activation: publicActivation(fresh), balance: round2(user!.balance) });
   } catch (e) {
     next(e);
   }
@@ -181,8 +178,9 @@ router.post("/:id/simulate-sms", async (req: AuthedRequest, res, next) => {
       // Demo: the simulated provider generates the code.
       const code = await new SimulatedNumberProvider().getSms(row.id).then((s) => s.code);
       if (!code) throw badRequest("Simulated provider returned no code");
-      db.prepare("UPDATE activations SET status = 'received', code = ? WHERE id = ?").run(code, row.id);
-      fresh = db.prepare("SELECT * FROM activations WHERE id = ?").get(row.id) as unknown as ActivationRow;
+      await Activation.updateOne({ id: row.id }, { $set: { status: "received", code } });
+      const doc = await Activation.findOne({ id: row.id }).lean();
+      fresh = cleanRow<ActivationRow>(doc)!;
     }
     res.json({ activation: publicActivation(fresh) });
   } catch (e) {

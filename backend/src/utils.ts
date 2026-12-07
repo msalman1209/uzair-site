@@ -25,6 +25,9 @@ export function referralCodeFor(name: string, email: string): string {
 export const isEmail = (s: unknown): s is string =>
   typeof s === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 
+/** Hide the password in a MongoDB URI for safe logging, e.g. mongodb+srv://user:***@cluster/db */
+export const maskMongoUri = (uri: string) => uri.replace(/\/\/([^:/?#]+):[^@/?#]*@/, "//$1:***@");
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
