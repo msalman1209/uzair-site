@@ -206,8 +206,10 @@ Number renting is provider-agnostic. `src/providers/` holds the system:
 This is the **regular customer API, not the reseller API** (the reseller API
 is a separate product and will be added later as its own provider).
 
-1. Log in at https://icksms.com, open the API page, click **"Generate /
-   Reset"** to create your key. (The key shows "Not generated yet" until then.)
+1. Log in at https://icksms.com, open the API docs page
+   (https://icksms.com/app/apidoc), find the **"你的 API Key"** card and click
+   **"Generate / Reset"** to create your key. (The key shows "Not generated
+   yet" until then — no key exists on the account until you click it.)
 2. In `backend/.env` on your own PC only, set:
    ```
    SMS_PROVIDER=icksms
@@ -239,20 +241,53 @@ is a separate product and will be added later as its own provider).
 4. The SMS code is fetched by polling the provider (no simulated 7s timer for
    real numbers). The "Simulate incoming SMS" button on a real number polls
    the provider instead of inventing a code.
-5. Cancelling asks the provider first: the user is refunded only when the
-   provider confirms the cancellation. If the provider refuses, its message
-   is shown and no refund is given.
+5. Cancelling: **icksms numbers cannot be cancelled or refunded** — icksms
+   has no cancel endpoint (and number swapping via `POST /api/open/change` is
+   closed, 403). The backend asks the provider first and refunds only on
+   provider confirmation, so for icksms numbers a cancel attempt always fails
+   with a clear "cannot be cancelled" message and no refund is given. See
+   "No cancellation on icksms" below for the business decision this forces.
 
-Known icksms conventions (from their API page): auth via `X-Api-Key` header,
-endpoints under `/api/v1/...`, JSON `{"ok":true,...}` / `{"detail":"reason"}`,
-amounts in USDT, rate limit 20 requests/second per IP (short bursts of 40
-more, up to 20 concurrent connections; 429 beyond), charged only when numbers
-are issued, failed requests free, 402 when the provider balance is too low.
-The exact endpoint paths/field names live in one map — `ENDPOINTS` at the top
-of `src/providers/icksms.ts` — and each is marked VERIFY: they are
-conventional guesses until confirmed against the icksms API docs page. If a
-path is wrong the provider answers 404/401 and `npm run verify-provider`
-says so with a hint.
+### Real icksms endpoints (from https://icksms.com/app/apidoc, 2026-12-05)
+
+All amounts are USDT; auth is the `X-Api-Key` header; success is
+`{"ok":true,...}`, failure is `{"detail":"reason"}` + HTTP status. Rate
+limit 20 requests/second per IP (short bursts of 40, up to 20 concurrent
+connections; 429 beyond). Charged only when numbers are issued; failed
+requests are free; 402 when the provider balance is too low.
+
+| What | Endpoint |
+| --- | --- |
+| Balance | `GET /api/open/stock` → `balance_usdt` (no dedicated balance endpoint) |
+| Services | `GET /api/v1/projects/market` → `rows[]` with `price_tiers[]` (orders MUST use a tier `item_key`) |
+| Countries | No endpoint — derived from the market rows |
+| Buy | `POST /api/open/buy` (`item_key`, `quantity: 1`, `client_request_id` for idempotency, 180s replay window) |
+| SMS code | `GET /api/open/code` (`number` OR `order_id`, `wait` 0–30) |
+| Number details | `GET /api/open/numbers` (list; the order is picked out client-side) |
+| Cancel | **Does not exist** — see below |
+| Renew | `POST /api/open/renew` (8 USDT/number, +30 days) — exists, not wired yet |
+
+How a buy picks its tier: the backend fetches the market, matches the row by
+service name + country, and orders the **cheapest available price tier**
+(a one-time OTP needs only the shortest rental; ties go to the longer
+rental). The exact paths live in one map — `ENDPOINTS` at the top of
+`src/providers/icksms.ts`. If a call fails, `npm run verify-provider`
+reports it with a hint.
+
+### No cancellation on icksms
+
+icksms numbers are charged on order and cannot be cancelled, swapped, or
+refunded through the API — there is no cancel endpoint and the swap endpoint
+is closed. That means: a user who buys a real icksms number on a refundable
+server (Global OTP / Area Code) and cancels before any code arrives will be
+told the number cannot be cancelled, and will **not** be refunded. Muhammad
+has to decide how to handle that — options: (a) disable the Cancel button for
+real (non-simulated) numbers and say so on the number card, or (b) refund
+from our own pocket when a user cancels (the provider keeps the USDT). The
+code today does (a)'s safe half: it refuses the cancel and keeps the money;
+the button copy is unchanged. Renew (`POST /api/open/renew`, 8 USDT/number,
++30 days) is also available for later if rentals need extending — the
+`NumberProvider` interface has no renew method yet, so it is not wired.
 
 ### How to add another provider later
 

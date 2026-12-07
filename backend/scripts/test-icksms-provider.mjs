@@ -1,6 +1,11 @@
 // Mocked tests for IckSmsProvider — NO real network calls, NO key, NO purchases.
 // Run: npm run test:provider   (loads the TS provider via `node --import tsx`)
 // Every test stubs global fetch, so nothing ever reaches icksms.com.
+//
+// The provider is tested against the REAL icksms customer API shapes from
+// https://icksms.com/app/apidoc (2026-12-05): balance via /api/open/stock,
+// market via /api/v1/projects/market, buy via /api/open/buy, code via
+// /api/open/code, numbers via /api/open/numbers. There is NO cancel endpoint.
 import { IckSmsProvider, toServiceSlug, ENDPOINTS } from "../src/providers/icksms.ts";
 import { ProviderError } from "../src/providers/types.ts";
 
@@ -43,13 +48,95 @@ function expect(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
+function parseUrl(call) {
+  return new URL(call.url);
+}
+
+/** Market payload: WhatsApp USA with two tiers (cheapest available wins). */
+function marketPayload() {
+  return {
+    ok: true,
+    rows: [
+      {
+        item_key: "wa-usa",
+        name: "WhatsApp",
+        description: "WhatsApp OTP",
+        unit_price: 0.5,
+        stock_available: 10,
+        currency: "USDT",
+        country: "USA",
+        project: "whatsapp",
+        price_tiers: [
+          { item_key: "wa-usa-2d", name: "2 days", days: 2, unit_price: 0.45, stock_available: 4, is_available: true },
+          { item_key: "wa-usa-7d", name: "7 days", days: 7, unit_price: 0.9, stock_available: 6, is_available: true },
+          { item_key: "wa-usa-30d", name: "30 days", days: 30, unit_price: 2.0, stock_available: 0, is_available: false },
+        ],
+      },
+      {
+        item_key: "tg-usa",
+        name: "Telegram",
+        description: "Telegram OTP",
+        unit_price: 0.3,
+        stock_available: 5,
+        currency: "USDT",
+        country: "USA",
+        project: "telegram",
+        price_tiers: [
+          { item_key: "tg-usa-2d", name: "2 days", days: 2, unit_price: 0.3, stock_available: 5, is_available: true },
+        ],
+      },
+      {
+        item_key: "wa-gb",
+        name: "WhatsApp",
+        description: "WhatsApp OTP",
+        unit_price: 0.6,
+        stock_available: 3,
+        currency: "USDT",
+        country: "United Kingdom",
+        project: "whatsapp",
+        price_tiers: [
+          { item_key: "wa-gb-2d", name: "2 days", days: 2, unit_price: 0.6, stock_available: 3, is_available: true },
+        ],
+      },
+    ],
+  };
+}
+
+function buyPayload(overrides = {}) {
+  return {
+    ok: true,
+    order_id: "ord-987",
+    client_request_id: "ick-xyz",
+    idempotent_replay: false,
+    numbers: [
+      {
+        number: "+15715550100",
+        number_str: "15715550100",
+        item_key: "wa-usa-2d",
+        sms_link: "https://icksms.com/app/sms/ord-987",
+        expires_at: "2026-12-09T12:00:00Z",
+        expires_at_ts: 1765272000,
+        status: "active",
+        created_at: "2026-12-07T12:00:00Z",
+      },
+    ],
+    balance_usdt: 1.16,
+    charged_amount_usdt: 0.45,
+    unit_price: 0.45,
+    count: 1,
+    total_cost: 0.45,
+    ...overrides,
+  };
+}
+
 console.log("IckSmsProvider mocked tests (no real network):");
 
-// 1. Balance parses {ok:true, balance}
-await test("getBalance returns USDT number on ok:true", async () => {
-  fetchHandler = async () => jsonResponse({ ok: true, balance: 12.5 });
+// 1. Balance comes from GET /api/open/stock as balance_usdt
+await test("getBalance reads balance_usdt from /api/open/stock", async () => {
+  fetchHandler = async () => jsonResponse({ ok: true, balance_usdt: 1.16 });
   const b = await provider().getBalance();
-  expect(b === 12.5, `expected 12.5, got ${b}`);
+  expect(b === 1.16, `expected 1.16, got ${b}`);
+  expect(parseUrl(fetchCalls[0]).pathname === "/api/open/stock", `path=${fetchCalls[0].url}`);
 });
 
 // 2. ok:false + 402 -> insufficient_provider_balance with the detail message
@@ -66,7 +153,7 @@ await test("402 + {ok:false,detail} -> insufficient_provider_balance", async () 
   }
 });
 
-// 3. 401 -> auth
+// 3. 401 -> auth, 403 -> forbidden
 await test("401 -> auth error", async () => {
   fetchHandler = async () => jsonResponse({ ok: false, detail: "bad api key" }, 401);
   try {
@@ -74,6 +161,15 @@ await test("401 -> auth error", async () => {
     throw new Error("should have thrown");
   } catch (e) {
     expect(e instanceof ProviderError && e.kind === "auth" && e.status === 401, `kind=${e.kind} status=${e.status}`);
+  }
+});
+await test("403 -> forbidden error", async () => {
+  fetchHandler = async () => jsonResponse({ ok: false, detail: "risk control pause" }, 403);
+  try {
+    await provider().getBalance();
+    throw new Error("should have thrown");
+  } catch (e) {
+    expect(e instanceof ProviderError && e.kind === "forbidden" && e.status === 403, `kind=${e.kind} status=${e.status}`);
   }
 });
 
@@ -89,48 +185,149 @@ await test("429 + Retry-After: 5 -> rate_limited, retryAfterMs 5000", async () =
   }
 });
 
-// 5. 404 on rent -> not_found
-await test("404 on rent -> not_found", async () => {
-  fetchHandler = async () => jsonResponse({ ok: false, detail: "no numbers" }, 404);
+// 5. 409 -> no_stock
+await test("409 -> no_stock", async () => {
+  fetchHandler = async () => jsonResponse({ ok: false, detail: "insufficient stock" }, 409);
+  try {
+    await provider().getBalance();
+    throw new Error("should have thrown");
+  } catch (e) {
+    expect(e instanceof ProviderError && e.kind === "no_stock" && e.status === 409, `kind=${e.kind} status=${e.status}`);
+  }
+});
+
+// 6. rentNumber: market first, then buy the cheapest available tier
+await test("rentNumber fetches market then buys cheapest available tier", async () => {
+  let sentBody = null;
+  fetchHandler = async (url, opts) => {
+    if (String(url).includes("/api/v1/projects/market")) return jsonResponse(marketPayload());
+    sentBody = JSON.parse(opts.body);
+    return jsonResponse(buyPayload());
+  };
+  const r = await provider().rentNumber({ service: "WhatsApp", countryCode: "US", serverId: "global" });
+  expect(fetchCalls.length === 2, `expected 2 calls, got ${fetchCalls.length}`);
+  expect(parseUrl(fetchCalls[0]).pathname === "/api/v1/projects/market", `first call=${fetchCalls[0].url}`);
+  expect(parseUrl(fetchCalls[1]).pathname === "/api/open/buy", `second call=${fetchCalls[1].url}`);
+  expect(sentBody.item_key === "wa-usa-2d", `item_key=${sentBody.item_key} (cheapest available tier)`);
+  expect(sentBody.quantity === 1, `quantity=${sentBody.quantity}`);
+  expect(typeof sentBody.client_request_id === "string" && /^[A-Za-z0-9._:-]{8,64}$/.test(sentBody.client_request_id), `client_request_id=${sentBody.client_request_id}`);
+  expect(r.providerActivationId === "ord-987", `id=${r.providerActivationId}`);
+  expect(r.number === "+15715550100", `number=${r.number}`);
+  expect(r.price === 0.45, `price=${r.price}`);
+  expect(r.expiresAt === 1765272000 * 1000, `expiresAt=${r.expiresAt}`);
+});
+
+// 7. rentNumber picks the GB tier for country GB (country matching)
+await test("rentNumber matches country (GB -> United Kingdom row)", async () => {
+  let sentBody = null;
+  fetchHandler = async (url, opts) => {
+    if (String(url).includes("/api/v1/projects/market")) return jsonResponse(marketPayload());
+    sentBody = JSON.parse(opts.body);
+    return jsonResponse(buyPayload({ numbers: [{ number: "+447700900123", number_str: "447700900123", item_key: "wa-gb-2d", expires_at_ts: 1765272000, status: "active" }] }));
+  };
+  const r = await provider().rentNumber({ service: "WhatsApp", countryCode: "GB", serverId: "global" });
+  expect(sentBody.item_key === "wa-gb-2d", `item_key=${sentBody.item_key}`);
+  expect(r.number === "+447700900123", `number=${r.number}`);
+});
+
+// 8. rentNumber with no matching service/country -> no_stock, buy never called
+await test("rentNumber with unknown service -> no_stock, no buy call", async () => {
+  fetchHandler = async () => jsonResponse(marketPayload());
+  try {
+    await provider().rentNumber({ service: "NoSuchApp", countryCode: "US", serverId: "global" });
+    throw new Error("should have thrown");
+  } catch (e) {
+    expect(e instanceof ProviderError && e.kind === "no_stock", `kind=${e.kind}`);
+    expect(fetchCalls.length === 1, `expected only the market call, got ${fetchCalls.length}`);
+  }
+});
+
+// 9. rentNumber with matching row but no available tier -> no_stock
+await test("rentNumber with no available tier -> no_stock", async () => {
+  const payload = marketPayload();
+  payload.rows = payload.rows.map((r) => ({
+    ...r,
+    price_tiers: r.price_tiers.map((t) => ({ ...t, is_available: false, stock_available: 0 })),
+  }));
+  fetchHandler = async () => jsonResponse(payload);
   try {
     await provider().rentNumber({ service: "WhatsApp", countryCode: "US", serverId: "global" });
+    throw new Error("should have thrown");
+  } catch (e) {
+    expect(e instanceof ProviderError && e.kind === "no_stock", `kind=${e.kind}`);
+    expect(fetchCalls.length === 1, `expected only the market call, got ${fetchCalls.length}`);
+  }
+});
+
+// 10. getSms via /api/open/code with order_id + wait, code field -> received
+await test("getSms polls /api/open/code?order_id=&wait= and returns code", async () => {
+  fetchHandler = async () => jsonResponse({ ok: true, has_sms: true, code: "123456" });
+  const sms = await provider().getSms("ord-987");
+  expect(sms.status === "received" && sms.code === "123456", JSON.stringify(sms));
+  const u = parseUrl(fetchCalls[0]);
+  expect(u.pathname === "/api/open/code", `path=${u.pathname}`);
+  expect(u.searchParams.get("order_id") === "ord-987", `order_id=${u.searchParams.get("order_id")}`);
+  expect(u.searchParams.get("wait") === "5", `wait=${u.searchParams.get("wait")}`);
+});
+
+// 11. getSms reads latest_code and extracts a code from latest_sms text
+await test("getSms reads latest_code field", async () => {
+  fetchHandler = async () => jsonResponse({ ok: true, has_sms: true, latest_code: "654321" });
+  const sms = await provider().getSms("ord-987");
+  expect(sms.status === "received" && sms.code === "654321", JSON.stringify(sms));
+});
+await test("getSms extracts code from latest_sms text", async () => {
+  fetchHandler = async () => jsonResponse({ ok: true, has_sms: true, latest_sms: "Your WhatsApp code is 789012. Do not share it." });
+  const sms = await provider().getSms("ord-987");
+  expect(sms.status === "received" && sms.code === "789012", JSON.stringify(sms));
+});
+
+// 12. getSms without an SMS -> waiting
+await test("getSms with has_sms false -> waiting", async () => {
+  fetchHandler = async () => jsonResponse({ ok: true, has_sms: false });
+  const sms = await provider().getSms("ord-987");
+  expect(sms.status === "waiting" && sms.code === null, JSON.stringify(sms));
+});
+
+// 13. getNumber looks the order up in /api/open/numbers
+await test("getNumber finds order in /api/open/numbers list", async () => {
+  fetchHandler = async () =>
+    jsonResponse({ ok: true, items: [{ order_id: "ord-987", number: "+15715550100", latest_sms: null, latest_code: null, has_sms: false, status: "active" }] });
+  const item = await provider().getNumber("ord-987");
+  expect(item.order_id === "ord-987", `order_id=${item.order_id}`);
+  expect(parseUrl(fetchCalls[0]).pathname === "/api/open/numbers", `path=${fetchCalls[0].url}`);
+});
+await test("getNumber with unknown order -> not_found", async () => {
+  fetchHandler = async () => jsonResponse({ ok: true, items: [] });
+  try {
+    await provider().getNumber("ord-nope");
     throw new Error("should have thrown");
   } catch (e) {
     expect(e instanceof ProviderError && e.kind === "not_found", `kind=${e.kind}`);
   }
 });
 
-// 6. rentNumber parses id/number/price and sends slug + ISO country
-await test("rentNumber sends slug/country and parses the response", async () => {
-  let sentBody = null;
-  fetchHandler = async (_url, opts) => {
-    sentBody = JSON.parse(opts.body);
-    return jsonResponse({ ok: true, id: "ick-123", number: "+1 571 555 0100", price: 0.4, expires_at: 1767225600 });
-  };
-  const r = await provider().rentNumber({ service: "WhatsApp", countryCode: "US", serverId: "global" });
-  expect(r.providerActivationId === "ick-123", `id=${r.providerActivationId}`);
-  expect(r.number === "+1 571 555 0100", `number=${r.number}`);
-  expect(r.price === 0.4, `price=${r.price}`);
-  expect(r.expiresAt === 1767225600 * 1000, `expiresAt=${r.expiresAt}`);
-  expect(sentBody.service === "whatsapp", `service slug=${sentBody.service}`);
-  expect(sentBody.country === "US", `country=${sentBody.country}`);
+// 14. listCountries derives distinct countries from the market rows
+await test("listCountries derives distinct countries from market", async () => {
+  fetchHandler = async () => jsonResponse(marketPayload());
+  const countries = await provider().listCountries();
+  expect(Array.isArray(countries) && countries.length === 2, `countries=${JSON.stringify(countries)}`);
+  expect(countries.includes("USA") && countries.includes("United Kingdom"), `countries=${JSON.stringify(countries)}`);
 });
 
-// 7. getSms with a code -> received
-await test("getSms with code -> received", async () => {
-  fetchHandler = async () => jsonResponse({ ok: true, code: "123456" });
-  const sms = await provider().getSms("ick-123");
-  expect(sms.status === "received" && sms.code === "123456", JSON.stringify(sms));
+// 15. cancelActivation: no endpoint — throws not_supported WITHOUT any fetch call
+await test("cancelActivation throws not_supported and makes no network call", async () => {
+  fetchHandler = async () => jsonResponse({ ok: true });
+  try {
+    await provider().cancelActivation("ord-987");
+    throw new Error("should have thrown");
+  } catch (e) {
+    expect(e instanceof ProviderError && e.kind === "not_supported", `kind=${e.kind}`);
+    expect(fetchCalls.length === 0, `expected 0 fetch calls, got ${fetchCalls.length}`);
+  }
 });
 
-// 8. getSms without a code -> waiting
-await test("getSms without code -> waiting", async () => {
-  fetchHandler = async () => jsonResponse({ ok: true, status: "waiting" });
-  const sms = await provider().getSms("ick-123");
-  expect(sms.status === "waiting" && sms.code === null, JSON.stringify(sms));
-});
-
-// 9. Network failure -> unavailable, key never in the message
+// 16. Network failure -> unavailable, key never in the message
 await test("network failure -> unavailable, key never leaked in message", async () => {
   fetchHandler = async () => {
     throw new Error("ECONNREFUSED");
@@ -144,31 +341,16 @@ await test("network failure -> unavailable, key never leaked in message", async 
   }
 });
 
-// 10. Cancel ok:true -> true; ok:false -> throws with detail
-await test("cancelActivation ok:true -> true", async () => {
-  fetchHandler = async () => jsonResponse({ ok: true });
-  expect((await provider().cancelActivation("ick-123")) === true, "expected true");
-});
-await test("cancelActivation ok:false -> throws with detail", async () => {
-  fetchHandler = async () => jsonResponse({ ok: false, detail: "already used" }, 400);
-  try {
-    await provider().cancelActivation("ick-123");
-    throw new Error("should have thrown");
-  } catch (e) {
-    expect(e instanceof ProviderError && e.message.includes("already used"), `message=${e.message}`);
-  }
-});
-
-// 11. Auth header is sent, key never in URL
+// 17. Auth header is sent, key never in URL
 await test("requests send X-Api-Key header and never put the key in the URL", async () => {
-  fetchHandler = async () => jsonResponse({ ok: true, balance: 1 });
+  fetchHandler = async () => jsonResponse({ ok: true, balance_usdt: 1 });
   await provider().getBalance();
   const call = fetchCalls[0];
   expect(call.opts.headers["X-Api-Key"] === FAKE_KEY, "X-Api-Key header missing/wrong");
   expect(!call.url.includes(FAKE_KEY), "key leaked into URL!");
 });
 
-// 12. Service slug mapping
+// 18. Service slug mapping
 await test("toServiceSlug mapping", async () => {
   expect(toServiceSlug("WhatsApp") === "whatsapp", "WhatsApp");
   expect(toServiceSlug("Telegram") === "telegram", "Telegram");
@@ -178,15 +360,15 @@ await test("toServiceSlug mapping", async () => {
   expect(toServiceSlug("OpenAI") === "openai", "OpenAI");
 });
 
-// 13. isConfigured honours the key
+// 19. isConfigured honours the key
 await test("isConfigured: no key -> false, key -> true", async () => {
   expect(new IckSmsProvider("https://icksms.com", "").isConfigured() === false, "empty key should be unconfigured");
   expect(new IckSmsProvider("https://icksms.com", FAKE_KEY).isConfigured() === true, "key should be configured");
 });
 
-// 14. Throttle: back-to-back calls are spaced ~100ms
+// 20. Throttle: back-to-back calls are spaced ~100ms
 await test("throttle spaces calls by ~100ms", async () => {
-  fetchHandler = async () => jsonResponse({ ok: true, balance: 1 });
+  fetchHandler = async () => jsonResponse({ ok: true, balance_usdt: 1 });
   const p = provider();
   const t0 = Date.now();
   await p.getBalance();
@@ -195,11 +377,14 @@ await test("throttle spaces calls by ~100ms", async () => {
   expect(elapsed >= 80, `two calls took only ${elapsed}ms, expected >= ~100ms gap`);
 });
 
-// 15. Endpoint map uses /api/v1 paths
-await test("ENDPOINTS map uses /api/v1 paths", async () => {
-  for (const [k, v] of Object.entries(ENDPOINTS)) {
-    expect(v.startsWith("/api/v1/"), `${k} = ${v}`);
-  }
+// 21. ENDPOINTS map uses the real paths (and has no cancel entry)
+await test("ENDPOINTS map uses real icksms paths, no cancel", async () => {
+  expect(ENDPOINTS.balance === "/api/open/stock", `balance=${ENDPOINTS.balance}`);
+  expect(ENDPOINTS.services === "/api/v1/projects/market", `services=${ENDPOINTS.services}`);
+  expect(ENDPOINTS.rentNumber === "/api/open/buy", `rentNumber=${ENDPOINTS.rentNumber}`);
+  expect(ENDPOINTS.getSms === "/api/open/code", `getSms=${ENDPOINTS.getSms}`);
+  expect(ENDPOINTS.getNumber === "/api/open/numbers", `getNumber=${ENDPOINTS.getNumber}`);
+  expect(!("cancelNumber" in ENDPOINTS) && !("cancel" in ENDPOINTS), "cancel must not be in ENDPOINTS");
 });
 
 console.log(`\n${passed} passed, ${failed} failed.`);
