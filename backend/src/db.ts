@@ -68,7 +68,12 @@ export interface TopupRow {
   amount: number;
   method: string;
   address: string;
-  status: "pending" | "confirmed";
+  /** pending = waiting for the operator to verify the payment;
+   *  confirmed = operator approved, balance credited;
+   *  rejected = operator rejected (no credit). */
+  status: "pending" | "confirmed" | "rejected";
+  /** Transaction hash/reference the user pasted when submitting "I have paid". */
+  tx_ref: string | null;
   created_at: number;
   confirmed_at: number | null;
 }
@@ -141,7 +146,8 @@ const topupSchema = new Schema<TopupRow>({
   amount: { type: Number, required: true },
   method: { type: String, required: true },
   address: { type: String, required: true },
-  status: { type: String, required: true, default: "pending", enum: ["pending", "confirmed"] },
+  status: { type: String, required: true, default: "pending", enum: ["pending", "confirmed", "rejected"] },
+  tx_ref: { type: String, default: null },
   created_at: { type: Number, required: true },
   confirmed_at: { type: Number, default: null },
 });

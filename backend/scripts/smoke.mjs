@@ -18,15 +18,26 @@ async function check(name, fn) {
   }
 }
 function expect(cond, msg) { if (!cond) throw new Error(msg); }
-async function req(path, { method = "GET", token, apiKey, body } = {}) {
+async function req(path, { method = "GET", token, apiKey, adminKey, body } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (apiKey) headers["X-API-Key"] = apiKey;
+  if (adminKey) headers["X-Admin-Key"] = adminKey;
   const res = await fetch(BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch { /* non-JSON */ }
   return { status: res.status, json, text };
+}
+
+// Wallet top-ups need a configured receiving address + admin key (see
+// backend/.env.example): run smoke with e.g.
+//   WALLET_USDT_TRC20_ADDRESS=T... ADMIN_API_KEY=smoke-admin-key npm run smoke:mongo
+const adminKey = process.env.ADMIN_API_KEY || "";
+const walletAddress = process.env.WALLET_USDT_TRC20_ADDRESS || "";
+if (!adminKey || !walletAddress) {
+  console.error("Smoke needs WALLET_USDT_TRC20_ADDRESS and ADMIN_API_KEY set (see backend/.env.example).");
+  process.exit(1);
 }
 
 const email = `smoke-${Date.now()}@example.com`;
@@ -80,20 +91,44 @@ await check("wallet (starts at $0.00)", async () => {
   expect(r.json?.transactions?.length === 0, `expected 0 transactions, got ${r.json?.transactions?.length}`);
   return `HTTP ${r.status}, balance $${r.json.balance}`;
 });
-await check("top-up create (USDT $10, demo address)", async () => {
+await check("top-up create (USDT $10, configured address)", async () => {
   const r = await req("/api/wallet/topup", { method: "POST", token, body: { amount: 10, method: "USDT_TRC20" } });
   expect(r.status === 201 && r.json?.address, `expected 201 + address, got ${r.status} ${r.text}`);
   expect(r.json?.status === "pending", `status=${r.json?.status}`);
+  expect(r.json?.address === walletAddress, `address should be the configured one, got ${r.json?.address}`);
   topupId = r.json.id;
   return `HTTP ${r.status}, ${r.json.method}, ${r.json.address.slice(0, 12)}…`;
 });
-await check("top-up confirm -> balance +$10", async () => {
+await check("top-up create (BTC, unconfigured) -> 400", async () => {
+  const r = await req("/api/wallet/topup", { method: "POST", token, body: { amount: 10, method: "BTC" } });
+  expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("top-up submit ('I have paid') -> still pending, balance unchanged", async () => {
   const before = await req("/api/wallet", { token });
-  const r = await req(`/api/wallet/topup/${topupId}/confirm`, { method: "POST", token });
+  const r = await req(`/api/wallet/topup/${topupId}/confirm`, { method: "POST", token, body: { txRef: "smoke-tx-ref-123" } });
+  expect(r.status === 200 && r.json?.status === "pending", `expected 200 pending, got ${r.status} ${r.text}`);
+  const after = await req("/api/wallet", { token });
+  expect(after.json.balance === before.json.balance, `balance must not move on submit: ${before.json.balance} -> ${after.json.balance}`);
+  return `HTTP ${r.status}, balance still $${after.json.balance}`;
+});
+await check("top-up approve without admin key -> 401", async () => {
+  const r = await req(`/api/wallet/topup/${topupId}/approve`, { method: "POST", token });
+  expect(r.status === 401, `expected 401, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
+});
+await check("top-up approve (admin) -> balance +$10", async () => {
+  const before = await req("/api/wallet", { token });
+  const r = await req(`/api/wallet/topup/${topupId}/approve`, { method: "POST", adminKey });
   expect(r.status === 200 && r.json?.status === "confirmed", `expected 200 confirmed, got ${r.status} ${r.text}`);
   balanceAfterTopup = r.json.balance;
   expect(balanceAfterTopup === before.json.balance + 10, `balance ${before.json.balance} -> ${balanceAfterTopup}`);
   return `HTTP ${r.status}, balance $${balanceAfterTopup}`;
+});
+await check("top-up approve again -> 400 (no double credit)", async () => {
+  const r = await req(`/api/wallet/topup/${topupId}/approve`, { method: "POST", adminKey });
+  expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
+  return `HTTP ${r.status}`;
 });
 await check("catalog (4 servers, 52 services, 15 countries)", async () => {
   const r = await req("/api/catalog", { token });
@@ -155,7 +190,7 @@ await check("cancel non-refundable number -> 400", async () => {
   expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
   return `HTTP ${r.status} (${r.json?.error || ""})`;
 });
-await check("top-up confirm again -> 400", async () => {
+await check("top-up submit again after approval -> 400", async () => {
   const r = await req(`/api/wallet/topup/${topupId}/confirm`, { method: "POST", token });
   expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
   return `HTTP ${r.status}`;
@@ -210,8 +245,10 @@ await check("referral: referred user spends -> referrer earns 5%", async () => {
   // Referred users also start at $0.00 — top up before buying.
   const top = await req("/api/wallet/topup", { method: "POST", token: reg.json.token, body: { amount: 1, method: "USDT_TRC20" } });
   expect(top.status === 201, `top-up expected 201, got ${top.status} ${top.text}`);
-  const conf = await req(`/api/wallet/topup/${top.json.id}/confirm`, { method: "POST", token: reg.json.token });
-  expect(conf.status === 200, `top-up confirm expected 200, got ${conf.status} ${conf.text}`);
+  const sub = await req(`/api/wallet/topup/${top.json.id}/confirm`, { method: "POST", token: reg.json.token });
+  expect(sub.status === 200 && sub.json?.status === "pending", `top-up submit expected 200 pending, got ${sub.status} ${sub.text}`);
+  const conf = await req(`/api/wallet/topup/${top.json.id}/approve`, { method: "POST", adminKey });
+  expect(conf.status === 200, `top-up approve expected 200, got ${conf.status} ${conf.text}`);
   const buy = await req("/api/numbers/buy", { method: "POST", token: reg.json.token, body: { service: "WhatsApp", countryCode: "US", serverId: "global" } });
   expect(buy.status === 201, `buy expected 201, got ${buy.status} ${buy.text}`);
   const mine = await req("/api/referrals", { token });

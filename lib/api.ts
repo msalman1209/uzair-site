@@ -145,13 +145,20 @@ export const changePassword = (body: { currentPassword: string; newPassword: str
 
 // --- Wallet ---
 export const getWallet = () => apiFetch<{ balance: number; transactions: ApiTx[] }>("/api/wallet");
+export const getTopupMethods = () =>
+  apiFetch<{ methods: { id: string; label: string; address: string; note: string }[] }>("/api/wallet/methods");
 export const createTopup = (body: { amount: number; method: string }) =>
   apiFetch<{ id: string; amount: number; method: string; methodLabel: string; address: string; status: string }>(
     "/api/wallet/topup",
     { method: "POST", body },
   );
-export const confirmTopup = (id: string) =>
-  apiFetch<{ id: string; status: string; amount: number; balance: number }>(`/api/wallet/topup/${id}/confirm`, { method: "POST" });
+/** User submits "I have paid" — records the payment for operator verification.
+ *  It does NOT credit the balance; only an operator approval does that. */
+export const submitTopup = (id: string, txRef?: string) =>
+  apiFetch<{ id: string; status: string; amount: number; txRef: string | null; message: string }>(
+    `/api/wallet/topup/${id}/confirm`,
+    { method: "POST", body: { txRef: txRef || "" } },
+  );
 
 // --- Catalog ---
 export const getCatalog = () =>

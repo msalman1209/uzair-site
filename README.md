@@ -19,7 +19,8 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
     simulated SMS code arriving ~7 seconds after purchase (or via
     "Simulate incoming SMS"), cancel & refund where the server rules allow it.
   - **Wallet** — top-up modal (USDT TRC20 / BTC / ETH
-    with a fake deposit address; "I have paid" credits the balance in demo),
+    to your own configured receiving address; "I have paid" only submits the
+    payment for verification — the balance is credited after you approve it),
     transaction history. New accounts start at $0.00.
   - **API Access** — generate / show / copy / regenerate an API key, curl example,
     per-number API links.
@@ -61,9 +62,10 @@ A separate Express + TypeScript backend lives in `backend/` — see
 
 ## Demo nature — important
 
-**SMS codes are simulated demo data. No real phone numbers, SMS provider,
-payment processor, or backend are connected.** Top-ups, codes, and refunds are
-all local demo behaviour. Do not send real crypto to any address shown.
+**SMS codes are simulated demo data. No real phone numbers or SMS provider
+are connected.** Top-ups use your own configured receiving addresses and are
+credited only after you verify and approve the payment — never send crypto
+to an address until you have set your own in `backend/.env`.
 
 ## How to run
 

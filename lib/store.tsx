@@ -21,7 +21,7 @@ interface Store {
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
   balance: number;
-  topUp: (amount: number, method: string) => Promise<void>;
+  topUp: (amount: number, method: string, txRef?: string) => Promise<void>;
   activations: Activation[];
   buy: (a: { service: string; country: Country; server: ServerId; serverName: string; price: number; refundable: boolean }) => Promise<Activation | null>;
   cancelActivation: (id: string) => Promise<void>;
@@ -223,12 +223,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (backendMode) await api.forgotPassword(email);
       },
       balance: backendMode ? server.balance : state.balance,
-      topUp: async (amount, method) => {
+      topUp: async (amount, method, txRef) => {
         if (backendMode) {
           // Backend accepts USDT_TRC20|BTC|ETH; the wallet page passes display
           // labels ("USDT (TRC20)") — the backend normalises those too.
+          // Submit only records the payment for operator verification; the
+          // balance is credited later, when the operator approves it.
           const topup = await api.createTopup({ amount, method });
-          await api.confirmTopup(topup.id);
+          await api.submitTopup(topup.id, txRef);
           await refreshRef.current();
         } else {
           demoTopUp(amount, method);
