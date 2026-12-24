@@ -4,8 +4,8 @@ import { useState } from "react";
 import { useStore } from "@/lib/store";
 import AuthShell from "@/components/AuthShell";
 export default function Forgot() {
-  const { forgotPassword } = useStore();
-  const [email, setEmail] = useState(""); const [sent, setSent] = useState(false);
+  const { forgotPassword, offline, ready } = useStore();
+  const [email, setEmail] = useState(""); const [sent, setSent] = useState(false); const [err, setErr] = useState("");
   return (
     <AuthShell>
       <Link href="/login" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:text-indigo-700">
@@ -20,11 +20,12 @@ export default function Forgot() {
           <span>Reset link sent to <strong>{email}</strong> (demo — no email is actually sent). Check your inbox and follow the link.</span>
         </div>
       ) : (
-        <form onSubmit={async e => { e.preventDefault(); if (email.includes("@")) { await forgotPassword(email); setSent(true); } }} className="mt-6 space-y-4">
+        <form onSubmit={async e => { e.preventDefault(); if (!email.includes("@")) return; setErr(""); try { await forgotPassword(email); setSent(true); } catch (ex) { setErr(ex instanceof Error ? ex.message : "Could not send the reset link. Please try again."); } }} className="mt-6 space-y-4">
           <label className="label">Email
             <input required type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" className="input mt-1.5" autoComplete="email" />
           </label>
-          <button className="btn-primary w-full !py-3 !text-base">Send reset link</button>
+          {err && <p className="input-error">{err}</p>}
+          <button disabled={offline || !ready} className="btn-primary w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">Send reset link</button>
         </form>
       )}
     </AuthShell>

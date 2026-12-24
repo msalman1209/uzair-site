@@ -1,5 +1,5 @@
 "use client";
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { randomCode, randomKey, randomNumber, type Country, type ServerId } from "./data";
 import * as api from "./api";
 
@@ -34,12 +34,30 @@ interface Store {
   notify: string | null; setNotify: (s: string | null) => void;
   /** True when the Node.js backend answered /api/health and is the data source. */
   backendMode: boolean;
+  /** True only when NEXT_PUBLIC_DEMO_MODE=1 and the backend is unreachable.
+   *  Demo data is fake and must always be labelled as such (see StatusBanner). */
+  demoMode: boolean;
+  /** True when the backend is unreachable and demo mode is NOT enabled.
+   *  No fake user/balance/numbers exist in this state and auth/actions fail. */
+  offline: boolean;
+  /** True while a manual backend re-check (Retry) is in flight. */
+  retrying: boolean;
+  /** Re-run the backend health check; recovers into backend mode if it is back. */
+  retryBackend: () => Promise<void>;
   /** True once the initial backend check (and session restore, if any) finished. */
   ready: boolean;
 }
 const Ctx = createContext<Store | null>(null);
 const KEY = "uzair-site-store-v1";
 const TOKEN_KEY = "uzair-site-token";
+/** Demo mode is opt-in only (UI preview without a backend). Default off:
+ *  an unreachable backend means an honest offline state, never fake data. */
+const DEMO_MODE_ENABLED = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
+export const OFFLINE_MESSAGE = "Server unavailable — please try again in a few minutes.";
+
+function clearDemoState() {
+  try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ }
+}
 
 function load<T>(fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -59,7 +77,8 @@ const toActivation = (a: api.ApiActivation): Activation => ({
 });
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  // --- Demo (localStorage) state: used only when the backend is unreachable. ---
+  // --- Demo (localStorage) state: used ONLY when NEXT_PUBLIC_DEMO_MODE=1
+  // and the backend is unreachable. Never a silent fallback. ---
   const [state, setState] = useState<typeof initial>(initial);
   const [loaded, setLoaded] = useState(false);
   // --- Backend state: source of truth when the backend is reachable. ---
@@ -67,11 +86,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     user: User | null; balance: number; activations: Activation[]; transactions: Tx[];
     apiKey: string; referralCode: string; referrals: Referral[];
   }>({ user: null, balance: 0, activations: [], transactions: [], apiKey: "", referralCode: "", referrals: [] });
-  const [mode, setMode] = useState<"checking" | "backend" | "demo">("checking");
+  const [mode, setMode] = useState<"checking" | "backend" | "demo" | "offline">("checking");
+  const [retrying, setRetrying] = useState(false);
   const [notify, setNotify] = useState<string | null>(null);
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
-  const notifiedOffline = useRef(false);
 
   const refreshBackend = async () => {
     const token = api.getToken();
@@ -100,38 +117,51 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const refreshRef = useRef(refreshBackend);
   refreshRef.current = refreshBackend;
 
-  // Initial probe: backend reachable? -> backend mode (+ restore session).
-  // Otherwise -> demo mode with the existing localStorage store.
-  useEffect(() => {
-    let cancelled = false;
+  // Backend probe (initial load + manual Retry): reachable -> backend mode
+  // (+ restore session). Unreachable -> demo mode ONLY if the explicit
+  // NEXT_PUBLIC_DEMO_MODE=1 flag is set; otherwise an honest offline state
+  // with no fake user/balance/numbers. Stale localStorage demo state from
+  // before is cleared whenever we are not in demo mode, so an old fake
+  // session can never reappear as a logged-in user.
+  const probeBackend = useCallback(async () => {
     const goDemo = () => {
-      if (cancelled) return;
       setState(load(initial));
       setLoaded(true);
       setMode("demo");
-      if (!notifiedOffline.current) {
-        notifiedOffline.current = true;
-        setNotify("Backend offline — demo mode. Start the backend (see backend/README.md) for real accounts.");
-      }
     };
-    (async () => {
-      try {
-        // health() never rejects, but guard anyway: a failed probe must
-        // fall back to demo mode silently, never a red error overlay.
-        const ok = await api.health().catch(() => false);
-        if (cancelled) return;
-        if (ok) {
-          setMode("backend");
-          if (api.getToken()) await refreshRef.current();
-        } else {
-          goDemo();
-        }
-      } catch {
+    const goOffline = () => {
+      clearDemoState();
+      setLoaded(false);
+      setState(initial);
+      setServer({ user: null, balance: 0, activations: [], transactions: [], apiKey: "", referralCode: "", referrals: [] });
+      setMode("offline");
+    };
+    try {
+      // health() never rejects, but guard anyway: a failed probe must land
+      // in the offline/demo state, never a red error overlay.
+      const ok = await api.health().catch(() => false);
+      if (ok) {
+        clearDemoState();
+        setLoaded(false);
+        setState(initial);
+        setMode("backend");
+        if (api.getToken()) await refreshRef.current();
+      } else if (DEMO_MODE_ENABLED) {
         goDemo();
+      } else {
+        goOffline();
       }
-    })().catch(goDemo);
-    return () => { cancelled = true; };
+    } catch {
+      if (DEMO_MODE_ENABLED) goDemo(); else goOffline();
+    }
   }, []);
+
+  const retryBackend = useCallback(async () => {
+    setRetrying(true);
+    try { await probeBackend(); } finally { setRetrying(false); }
+  }, [probeBackend]);
+
+  useEffect(() => { void probeBackend(); }, [probeBackend]);
 
   useEffect(() => { if (loaded && mode === "demo") { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} } }, [state, loaded, mode]);
 
@@ -164,10 +194,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { if (notify) { const t = setTimeout(() => setNotify(null), 3500); return () => clearTimeout(t); } }, [notify]);
 
   const backendMode = mode === "backend";
+  const demoMode = mode === "demo";
+  const offline = mode === "offline";
   const ready = mode !== "checking";
 
   const value: Store = useMemo(() => {
-    // ---- Demo-mode implementations (unchanged behaviour from before) ----
+    // ---- Demo-mode implementations (NEXT_PUBLIC_DEMO_MODE=1 only) ----
     const demoLogin = (email: string) =>
       setState(p => ({ ...p, user: { name: email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()), email } }));
     const demoTopUp = (amount: number, method: string) =>
@@ -179,9 +211,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return act;
     };
 
+    // Offline (or still checking): nothing may succeed against fake data.
+    const requireBackendOrDemo = () => {
+      if (!backendMode && !demoMode) throw new api.ApiError(0, OFFLINE_MESSAGE);
+    };
+
     return {
-      user: backendMode ? server.user : state.user,
+      user: backendMode ? server.user : demoMode ? state.user : null,
       login: async (email, password) => {
+        requireBackendOrDemo();
         if (backendMode) {
           const res = await api.login({ email, password });
           api.setToken(res.token);
@@ -192,6 +230,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       },
       register: async (name, email, password, referralCode) => {
+        requireBackendOrDemo();
         if (backendMode) {
           const res = await api.register({ name, email, password, referralCode: referralCode || undefined });
           api.setToken(res.token);
@@ -204,10 +243,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       logout: () => {
         api.setToken(null);
         try { localStorage.removeItem(TOKEN_KEY); } catch {}
+        if (!DEMO_MODE_ENABLED) clearDemoState();
         setServer(s => ({ ...s, user: null, activations: [], transactions: [], balance: 0, apiKey: "", referralCode: "", referrals: [] }));
         setState(p => ({ ...p, user: null }));
       },
       updateUser: async (u) => {
+        requireBackendOrDemo();
         if (backendMode) {
           await api.updateMe({ name: u.name, email: u.email });
           await refreshRef.current();
@@ -216,14 +257,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       },
       changePassword: async (currentPassword, newPassword) => {
+        requireBackendOrDemo();
         if (backendMode) await api.changePassword({ currentPassword, newPassword });
         // Demo mode has no stored password to check — the page just confirms.
       },
       forgotPassword: async (email) => {
+        requireBackendOrDemo();
         if (backendMode) await api.forgotPassword(email);
       },
-      balance: backendMode ? server.balance : state.balance,
+      balance: backendMode ? server.balance : demoMode ? state.balance : 0,
       topUp: async (amount, method, txRef) => {
+        requireBackendOrDemo();
         if (backendMode) {
           // Backend accepts USDT_TRC20|BTC|ETH; the wallet page passes display
           // labels ("USDT (TRC20)") — the backend normalises those too.
@@ -236,8 +280,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           demoTopUp(amount, method);
         }
       },
-      activations: backendMode ? server.activations : state.activations,
+      activations: backendMode ? server.activations : demoMode ? state.activations : [],
       buy: async (a) => {
+        requireBackendOrDemo();
         if (backendMode) {
           try {
             const res = await api.buyNumber({ service: a.service, countryCode: a.country.code, serverId: a.server });
@@ -251,6 +296,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return demoBuy(a);
       },
       cancelActivation: async (id) => {
+        requireBackendOrDemo();
         if (backendMode) {
           await api.cancelNumber(id);
           await refreshRef.current();
@@ -263,6 +309,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       },
       simulateSms: async (id) => {
+        requireBackendOrDemo();
         if (backendMode) {
           await api.simulateSms(id);
           await refreshRef.current();
@@ -270,9 +317,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setState(p => ({ ...p, activations: p.activations.map(x => x.id === id && x.status === "listening" ? { ...x, status: "received" as const, code: randomCode() } : x) }));
         }
       },
-      transactions: backendMode ? server.transactions : state.transactions,
-      apiKey: backendMode ? server.apiKey : state.apiKey,
+      transactions: backendMode ? server.transactions : demoMode ? state.transactions : [],
+      apiKey: backendMode ? server.apiKey : demoMode ? state.apiKey : "",
       regenerateKey: async () => {
+        requireBackendOrDemo();
         if (backendMode) {
           const res = await api.regenerateApiKey();
           setServer(s => ({ ...s, apiKey: res.key }));
@@ -280,13 +328,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setState(p => ({ ...p, apiKey: randomKey() }));
         }
       },
-      referralCode: backendMode ? server.referralCode : state.referralCode,
-      referrals: backendMode ? server.referrals : DEMO_REFERRALS,
+      referralCode: backendMode ? server.referralCode : demoMode ? state.referralCode : "",
+      referrals: backendMode ? server.referrals : demoMode ? DEMO_REFERRALS : [],
       notify, setNotify,
       backendMode,
+      demoMode,
+      offline,
+      retrying,
+      retryBackend,
       ready,
     };
-  }, [state, server, notify, backendMode, ready]);
+  }, [state, server, notify, backendMode, demoMode, offline, retrying, retryBackend, ready]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

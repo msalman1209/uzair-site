@@ -7,7 +7,7 @@ import { fmt } from "@/lib/data";
 interface MethodInfo { id: string; label: string; address: string; note: string; }
 
 export default function Wallet() {
-  const { balance, topUp, transactions, setNotify, backendMode } = useStore();
+  const { balance, topUp, transactions, setNotify, backendMode, demoMode } = useStore();
   const [show, setShow] = useState(false);
   const [methods, setMethods] = useState<MethodInfo[]>([]);
   const [methodsLoaded, setMethodsLoaded] = useState(false);
@@ -57,7 +57,7 @@ export default function Wallet() {
   const demoTopUp = async () => {
     const v = parseFloat(amount);
     if (!v || v < 1) { setNotify("Enter an amount of at least $1.00."); return; }
-    try { await topUp(v, method?.id || "USDT (TRC20)"); setNotify(`${fmt(v)} credited (demo mode — backend offline).`); close(); }
+    try { await topUp(v, method?.id || "USDT (TRC20)"); setNotify(`${fmt(v)} credited (demo mode — fake data).`); close(); }
     catch { setNotify("Top-up failed — please try again."); }
   };
 
@@ -84,8 +84,11 @@ export default function Wallet() {
             {backendMode && methodsLoaded && methods.length === 0 && (
               <p className="mt-3 text-center text-xs leading-5 text-amber-300">Top-ups are not set up yet — the operator is adding the wallet address.</p>
             )}
-            {!backendMode && (
-              <p className="mt-3 text-center text-xs leading-5 text-slate-400">Demo mode — backend offline, top-ups are simulated.</p>
+            {demoMode && (
+              <p className="mt-3 text-center text-xs leading-5 text-slate-400">Demo mode — fake data, top-ups are simulated.</p>
+            )}
+            {!backendMode && !demoMode && (
+              <p className="mt-3 text-center text-xs leading-5 text-amber-300">Server unavailable — please try again in a few minutes.</p>
             )}
           </div>
         </div>
@@ -145,9 +148,16 @@ export default function Wallet() {
               </button>
             </div>
             <div className="p-6">
-              {!backendMode ? (
+              {!backendMode && !demoMode ? (
                 <>
-                  <p className="text-sm leading-6 text-slate-500">Demo mode — the backend is offline, so this top-up is simulated and no real payment is involved.</p>
+                  <p className="text-sm leading-6 text-slate-500">Server unavailable — please try again in a few minutes. Top-ups cannot be made right now.</p>
+                  <div className="mt-6 flex gap-2">
+                    <button onClick={close} className="btn-outline flex-1 !py-3">Close</button>
+                  </div>
+                </>
+              ) : demoMode ? (
+                <>
+                  <p className="text-sm leading-6 text-slate-500">Demo mode — fake data, so this top-up is simulated and no real payment is involved.</p>
                   <label className="label mt-5">Amount (USD)
                     <span className="relative mt-1.5 block">
                       <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">$</span>

@@ -5,8 +5,9 @@
 // .env.local (NEXT_PUBLIC_API_URL=http://localhost:4000).
 // The JWT is stored in localStorage under "uzair-site-token" and attached
 // as an Authorization: Bearer header. If the backend is unreachable the
-// store (lib/store.tsx) falls back to its local demo mode — this module
-// never swallows that distinction: health() / any call throws ApiError.
+// store (lib/store.tsx) enters an honest offline state (demo mode only
+// behind NEXT_PUBLIC_DEMO_MODE=1) — this module never swallows that
+// distinction: health() resolves false, any other call throws ApiError.
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 const TOKEN_KEY = "uzair-site-token";
@@ -113,7 +114,8 @@ async function apiFetch<T>(
 
 export async function health(timeoutMs = 2500): Promise<boolean> {
   // Must NEVER reject: when the backend is down this is a normal state
-  // (the store falls back to demo mode). A bare `await fetch(...)` whose
+  // (the store shows its offline notice / explicit demo mode). A bare
+  // `await fetch(...)` whose
   // rejection escapes here makes Next.js dev show an "Unhandled Runtime
   // Error: Failed to fetch" overlay, so this is written as a promise
   // chain that can only resolve to a boolean, plus a timeout race.
