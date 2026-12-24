@@ -80,8 +80,11 @@ export interface ApiReferrals {
   invited: { name: string; date: string; earned: number }[];
 }
 
-async function apiFetch<T>(path: string, opts: { method?: string; body?: unknown; token?: string | null } = {}): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+async function apiFetch<T>(
+  path: string,
+  opts: { method?: string; body?: unknown; token?: string | null; headers?: Record<string, string> } = {},
+): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers || {}) };
   const token = opts.token !== undefined ? opts.token : getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
@@ -178,6 +181,32 @@ export const simulateSms = (id: string) =>
 export const getApiKey = () => apiFetch<{ key: string; masked: string; prefix: string }>("/api/api-keys");
 export const regenerateApiKey = () =>
   apiFetch<{ key: string; masked: string; prefix: string }>("/api/api-keys/regenerate", { method: "POST" });
+
+// --- Providers (admin) ---
+export interface ApiAdminProvider {
+  id: string;
+  name: string;
+  real: boolean;
+  configured: boolean;
+  connected: boolean;
+  balance: number | null;
+  balanceUnit: string | null;
+  error: string | null;
+  note: string;
+  baseUrl?: string;
+}
+
+export interface ApiAdminProviders {
+  providers: ApiAdminProvider[];
+  servers: { server: string; provider: string; configured: boolean; real: boolean }[];
+}
+
+/** Operator-only provider status. The admin key is sent only to our own
+ *  backend in the X-Admin-Key header; it is never stored by this module. */
+export const getProvidersAdmin = (adminKey: string) =>
+  apiFetch<ApiAdminProviders>("/api/providers/admin", {
+    headers: { "X-Admin-Key": adminKey },
+  });
 
 // --- Referrals ---
 export const getReferrals = () => apiFetch<ApiReferrals>("/api/referrals");

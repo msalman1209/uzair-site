@@ -56,7 +56,12 @@ A separate Express + TypeScript backend lives in `backend/` — see
   public API (`GET /api/v1/numbers`, `GET /api/v1/numbers/:id/sms`,
   per-number `/a/<token>` links), and 5% referral commission credited when a
   referred user buys.
-- **Test it:** `cd backend && npm run smoke:mongo` (28 end-to-end checks against a
+- **Providers section (`/dashboard/providers`)** — admin-only sidebar page
+  guarded by `ADMIN_API_KEY` (kept only in browser session storage). It shows
+  Simulated, icksms (live USDT balance only when `ICKSMS_API_KEY` is configured)
+  and api.cc (not connected yet — API docs pending), plus which provider serves
+  each of the four servers. No API key is ever shown.
+- **Test it:** `cd backend && npm run smoke:mongo` (35 end-to-end checks against a
   fresh in-memory MongoDB — no MongoDB install needed), or `npm run smoke`
   against a running backend with MongoDB configured.
 
