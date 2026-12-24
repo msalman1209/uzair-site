@@ -138,6 +138,35 @@ await check("catalog (4 servers, 52 services, 15 countries)", async () => {
   expect(r.json?.countries?.length === 15, `countries=${r.json?.countries?.length}`);
   return `HTTP ${r.status}`;
 });
+await check("providers status (JWT, no provider balance)", async () => {
+  const r = await req("/api/providers/status", { token });
+  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  expect(r.json?.providers?.length === 2, `providers=${r.json?.providers?.length}`);
+  expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
+  expect(!("balance" in (r.json?.icksms || {})), "status must not expose icksms balance");
+  expect(!r.text.includes(adminKey), "status response leaked admin key");
+  return `HTTP ${r.status}`;
+});
+await check("providers admin without/wrong admin key -> 401", async () => {
+  const missing = await req("/api/providers/admin");
+  expect(missing.status === 401, `missing key expected 401, got ${missing.status} ${missing.text}`);
+  const wrong = await req("/api/providers/admin", { adminKey: "wrong-admin-key" });
+  expect(wrong.status === 401, `wrong key expected 401, got ${wrong.status} ${wrong.text}`);
+  return "HTTP 401/401";
+});
+await check("providers admin (simulated + icksms + api.cc, no secrets)", async () => {
+  const r = await req("/api/providers/admin", { adminKey });
+  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  const byId = Object.fromEntries((r.json?.providers || []).map((p) => [p.id, p]));
+  expect(byId.simulated?.configured === true && byId.simulated?.real === false, "simulated provider missing/wrong");
+  expect(byId.icksms?.real === true && byId.icksms?.balanceUnit === "USDT", "icksms provider missing/wrong");
+  if (!byId.icksms.configured) expect(byId.icksms.balance === null, "unconfigured icksms must not invent a balance");
+  expect(byId.apicc?.connected === false && byId.apicc?.configured === false && byId.apicc?.balance === null, "api.cc must be honestly not connected");
+  expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
+  expect(!r.text.includes(adminKey), "admin response leaked admin key");
+  expect(!/api[_-]?key/i.test(r.text), "admin response contains API-key material/field");
+  return `HTTP ${r.status}, providers=${Object.keys(byId).join(",")}`;
+});
 await check("buy Global OTP WhatsApp US ($0.25)", async () => {
   const r = await req("/api/numbers/buy", { method: "POST", token, body: { service: "WhatsApp", countryCode: "US", serverId: "global" } });
   expect(r.status === 201, `expected 201, got ${r.status} ${r.text}`);

@@ -74,7 +74,9 @@ app.use("/api/catalog", catalogRoutes);
 app.use("/api/numbers", requireAuth, numbersRoutes);
 app.use("/api/api-keys", apiKeysRoutes);
 app.use("/api/referrals", referralsRoutes);
-app.use("/api/providers", requireAuth, providersRoutes);
+// Provider routes apply their own auth per endpoint: JWT for /status,
+// X-Admin-Key for the operator-only /admin view.
+app.use("/api/providers", providersRoutes);
 app.use("/", publicApiRoutes); // /api/v1/* (API-key auth) and /a/:token
 
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));

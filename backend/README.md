@@ -186,15 +186,31 @@ curl "http://localhost:4000/api/v1/numbers" -H "X-API-Key: npk_yourkeyhere"
 curl "http://localhost:4000/api/v1/numbers/<activation-id>/sms?api_key=npk_yourkeyhere"
 ```
 
-### Providers (Bearer)
+### Providers
 
 ```
-GET /api/providers/status -> {
+GET /api/providers/status (Bearer) -> {
   providers: [{ id: "simulated"|"icksms", name, real, configured }],
   servers: [{ server: "real-sim"|"api"|"area-code"|"global", provider, configured, real }],
-  icksms: { configured, balance: <USDT|null>, balanceUnit: "USDT", error: <string|null> }
+  icksms: { configured }
 }
-# Never exposes any API key.
+# Signed-in user view: never includes the operator's provider balance or any API key.
+
+GET /api/providers/admin (X-Admin-Key) -> {
+  providers: [
+    { id: "simulated", name, real: false, configured: true, connected: true,
+      balance: null, balanceUnit: null, error: null, note },
+    { id: "icksms", name, real: true, configured, connected,
+      balance: <USDT|null>, balanceUnit: "USDT", error: <string|null>, baseUrl, note },
+    { id: "apicc", name: "api.cc", real: true, configured: false, connected: false,
+      balance: null, balanceUnit: null, error: null,
+      note: "Not connected yet — API docs pending" }
+  ],
+  servers: [{ server, provider, configured, real }]
+}
+# Operator-only dashboard Providers section. Requires ADMIN_API_KEY; the
+# icksms balance is fetched live only when ICKSMS_API_KEY is configured.
+# api.cc is not connected yet. Never exposes any API key.
 ```
 
 ## Providers (icksms + multi-provider)
