@@ -83,14 +83,16 @@ npm run dev                        # http://localhost:3000
 | `MONGODB_URI` | `mongodb://127.0.0.1:27017/uzair-site` | MongoDB connection string (local mongod or Atlas) — see "Database" above |
 | `FRONTEND_URL` | `http://localhost:3000` | Allowed CORS origin, referral links |
 | `BACKEND_PUBLIC_URL` | `http://localhost:4000` | Base for per-number API links (`/a/<token>`) |
-| `SMS_PROVIDER` | `simulated` | `simulated` = random 6-digit codes, no real SMS; `icksms` = real icksms.com numbers |
+| `SMS_PROVIDER` | `simulated` | `simulated` = random 6-digit codes, no real SMS; `icksms` = real icksms.com numbers; `apicc` = real api.cc numbers |
 | `SMS_PROVIDER_API_KEY` | (empty) | Legacy key slot for a future generic provider |
 | `ICKSMS_API_KEY` | (empty) | icksms customer-API key — generate it on the icksms dashboard API page; never share it |
 | `ICKSMS_BASE_URL` | `https://icksms.com` | icksms API domain |
-| `SMS_PROVIDER_REAL_SIM` | (empty = `SMS_PROVIDER`) | Provider for the Real Sim server: `simulated` \| `icksms` |
-| `SMS_PROVIDER_API` | (empty = `SMS_PROVIDER`) | Provider for the API Server: `simulated` \| `icksms` |
-| `SMS_PROVIDER_AREA_CODE` | (empty = `SMS_PROVIDER`) | Provider for the Area Code server: `simulated` \| `icksms` |
-| `SMS_PROVIDER_GLOBAL` | (empty = `SMS_PROVIDER`) | Provider for the Global OTP server: `simulated` \| `icksms` |
+| `APICC_API_KEY` | (empty) | api.cc API token — generate/view it at Personal Center → API Settings; never share it |
+| `APICC_BASE_URL` | `https://api.cc` | api.cc API domain |
+| `SMS_PROVIDER_REAL_SIM` | (empty = `SMS_PROVIDER`) | Provider for the Real Sim server: `simulated` \| `icksms` \| `apicc` |
+| `SMS_PROVIDER_API` | (empty = `SMS_PROVIDER`) | Provider for the API Server: `simulated` \| `icksms` \| `apicc` |
+| `SMS_PROVIDER_AREA_CODE` | (empty = `SMS_PROVIDER`) | Provider for the Area Code server: `simulated` \| `icksms` \| `apicc` |
+| `SMS_PROVIDER_GLOBAL` | (empty = `SMS_PROVIDER`) | Provider for the Global OTP server: `simulated` \| `icksms` \| `apicc` |
 
 ## Endpoints
 
@@ -190,11 +192,12 @@ curl "http://localhost:4000/api/v1/numbers/<activation-id>/sms?api_key=npk_yourk
 
 ```
 GET /api/providers/status (Bearer) -> {
-  providers: [{ id: "simulated"|"icksms", name, real, configured }],
+  providers: [{ id: "simulated"|"icksms"|"apicc", name, real, configured }],
   servers: [{ server: "real-sim"|"api"|"area-code"|"global", provider, configured, real }],
-  icksms: { configured }
+  icksms: { configured },
+  apicc: { configured }
 }
-# Signed-in user view: never includes the operator's provider balance or any API key.
+# Signed-in user view: never includes the operator's provider balances or any API key.
 
 GET /api/providers/admin (X-Admin-Key) -> {
   providers: [
@@ -202,18 +205,18 @@ GET /api/providers/admin (X-Admin-Key) -> {
       balance: null, balanceUnit: null, error: null, note },
     { id: "icksms", name, real: true, configured, connected,
       balance: <USDT|null>, balanceUnit: "USDT", error: <string|null>, baseUrl, note },
-    { id: "apicc", name: "api.cc", real: true, configured: false, connected: false,
-      balance: null, balanceUnit: null, error: null,
-      note: "Not connected yet — API docs pending" }
+    { id: "apicc", name: "api.cc", real: true, configured, connected,
+      balance: <number|null>, balanceUnit: "CNY", error: <string|null>, baseUrl, note }
   ],
   servers: [{ server, provider, configured, real }]
 }
 # Operator-only dashboard Providers section. Requires ADMIN_API_KEY; the
-# icksms balance is fetched live only when ICKSMS_API_KEY is configured.
-# api.cc is not connected yet. Never exposes any API key.
+# icksms balance is fetched live only when ICKSMS_API_KEY is configured and
+# the api.cc balance only when APICC_API_KEY is configured (plain number,
+# yuan implied — see the currency caveat below). Never exposes any API key.
 ```
 
-## Providers (icksms + multi-provider)
+## Providers (icksms + api.cc + multi-provider)
 
 Number renting is provider-agnostic. `src/providers/` holds the system:
 
@@ -225,6 +228,7 @@ Number renting is provider-agnostic. `src/providers/` holds the system:
   falling back to the global `SMS_PROVIDER`.
 - `providers/simulated.ts` — the demo provider (random codes, no real SMS).
 - `providers/icksms.ts` — the icksms.com provider (regular customer API).
+- `providers/apicc.ts` — the api.cc provider (API v1).
 
 ### icksms.com setup
 
@@ -257,21 +261,22 @@ is a separate product and will be added later as its own provider).
 1. The user buys a number; the retail price is computed server-side from the
    catalog (unchanged) and the user's balance is checked first.
 2. The backend rents the number from the provider for that server **before**
-   charging the user — icksms only charges when a number is issued, and our
+   charging the user — providers only charge when a number is issued, and our
    user is only charged when we actually have a number for them.
-3. The real number, the provider's activation id, its USDT cost
-   (`provider_price`) and its rental expiry are stored on the activation row.
-   What our user pays (retail price) and what the provider charged (USDT cost)
-   are kept separate on purpose.
+3. The real number, the provider's activation id, its cost
+   (`provider_price` — USDT for icksms, raw implied-CNY for api.cc) and its
+   rental expiry are stored on the activation row. What our user pays
+   (retail price) and what the provider charged are kept separate on purpose.
 4. The SMS code is fetched by polling the provider (no simulated 7s timer for
    real numbers). The "Simulate incoming SMS" button on a real number polls
    the provider instead of inventing a code.
-5. Cancelling: **icksms numbers cannot be cancelled or refunded** — icksms
-   has no cancel endpoint (and number swapping via `POST /api/open/change` is
-   closed, 403). The backend asks the provider first and refunds only on
-   provider confirmation, so for icksms numbers a cancel attempt always fails
-   with a clear "cannot be cancelled" message and no refund is given. See
-   "No cancellation on icksms" below for the business decision this forces.
+5. Cancelling: **real numbers cannot be cancelled or refunded** — neither
+   icksms nor api.cc has a cancel endpoint (icksms number swapping via
+   `POST /api/open/change` is also closed, 403). The backend asks the
+   provider first and refunds only on provider confirmation, so for real
+   numbers a cancel attempt always fails with a clear "cannot be cancelled"
+   message and no refund is given. See "No cancellation on icksms" /
+   "No cancellation on api.cc" below for the business decision this forces.
 
 ### Real icksms endpoints (from https://icksms.com/app/apidoc, 2026-12-05)
 
@@ -314,6 +319,67 @@ the button copy is unchanged. Renew (`POST /api/open/renew`, 8 USDT/number,
 +30 days) is also available for later if rentals need extending — the
 `NumberProvider` interface has no renew method yet, so it is not wired.
 
+### api.cc setup
+
+1. Log in at https://api.cc, open **Personal Center → API Settings** and
+   generate/view your **API Token** (permanent until reset).
+2. In `backend/.env` on your own PC only, set:
+   ```
+   SMS_PROVIDER=apicc
+   APICC_API_KEY=<your api.cc API token>
+   ```
+   To use api.cc for only some servers instead, leave `SMS_PROVIDER=simulated`
+   and set e.g. `SMS_PROVIDER_GLOBAL=apicc`.
+3. Restart the backend (`npm run dev`).
+4. Check it without spending anything:
+   ```bash
+   npm run verify-provider   # read-only: balance + services for both providers. Never rents a number.
+   ```
+
+### Real api.cc endpoints (from https://api.cc/user/account/apiDocs, API v1)
+
+Auth is the `Authorization` header carrying the raw API token (Bearer also
+works). Every response is an envelope `{code, msg, time, data}` — code 1 =
+success, 0 = failure, 401 = invalid token, 429 = rate limited — and the
+HTTP status is usually 200 even on errors, so the body code is always
+checked. Rate limits: IP 120/60s, token 60/60s (exceeding = 10-minute ban),
+buy/create 10/60s, app/list 24/60s, order/api 40/60s; the adapter keeps a
+~150ms gap between calls and never bursts.
+
+**Currency caveat:** price/money are plain numbers and the docs name no
+currency code; the only currency mentioned is yuan in a fee example, so
+amounts are implied CNY. No exchange rate is invented anywhere: balances
+are shown raw (labelled CNY with this caveat) and `provider_price` on an
+api.cc activation is the raw app price, **not** USDT like icksms.
+
+| What | Endpoint |
+| --- | --- |
+| Balance | `GET /api/v1/profile/info` → `data.money` (no balance-only endpoint) |
+| Countries | `GET /api/v1/app/cate` → categories (e.g. id 2 = US, id 3 = Canada), mapped to ISO codes |
+| Services | `POST /api/v1/app/list` (`cate_id`, `type: 1` = First-time Purchase Card) → apps with `price` + inventory `num` |
+| Buy | `POST /api/v1/buy/create` (`num: 1`, `app_id`, `type: 1`); ~1-minute duplicate-submit protection, no charged-amount field (cost = app price) |
+| SMS code | `GET /api/record?token=<per-number token>` → full SMS text in `data.code`; OTP extracted by regex. Uses the per-number token, not the account token |
+| Number details | `POST /api/v1/order/api` (`ordernum`) → per-number records (status 0 = in use, 2 = expired) |
+| Cancel | **Does not exist** — see below |
+| Renew | `POST /api/v1/order/renewApiText` / `renewApis` (bulk, by months) — exists, not wired yet |
+
+How a buy picks its app: the backend resolves the country to a category,
+lists that category's apps, matches by service slug, and orders the
+**cheapest in-stock app**. The activation stores `ordernum:token` as its
+`provider_activation_id` (getSms needs the per-number token, order details
+need the order number; the column is never exposed to users). The exact
+paths live in one map — `ENDPOINTS` at the top of `src/providers/apicc.ts`.
+
+### No cancellation on api.cc
+
+api.cc numbers are charged on order and cannot be cancelled or refunded
+through the API — there is no cancel/release endpoint. Same consequence as
+icksms above: a cancel attempt on a real api.cc number always fails with a
+clear "cannot be cancelled" message and no refund is given. Renew
+(`POST /api/v1/order/renewApiText` / `renewApis`) is available for later if
+rentals need extending — the `NumberProvider` interface has no renew method
+yet, so it is not wired.
+
 ### How to add another provider later
 
 1. Write a class implementing `NumberProvider` in `src/providers/<name>.ts`.
@@ -330,9 +396,9 @@ npm run smoke   # backend must be running; full curl-style end-to-end run
 # -> simulate-sms -> cancel/refund -> top-up create+submit+approve -> regenerate key
 # -> public /api/v1 -> /a/:token -> referrals + 5% commission -> change-password
 
-npm run test:provider    # mocked icksms provider tests — no real network, no key, no purchases
+npm run test:provider    # mocked icksms + api.cc provider tests — no real network, no key, no purchases
 npm run test:serverless  # serves real HTTP through the Vercel handler (../api/index.ts) against in-memory MongoDB
-npm run verify-provider  # read-only live check against icksms (needs the key in .env; never buys)
+npm run verify-provider  # read-only live check against icksms + api.cc (needs keys in .env; never buys)
 ```
 
 ## Deploy on Vercel (serverless)
@@ -357,11 +423,12 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   `MONGODB_URI` (Atlas connection string), `JWT_SECRET` (long random secret —
   required: without it each cold start invents a new secret and every user is
   logged out), `SMS_PROVIDER`, `ICKSMS_API_KEY`, `ICKSMS_BASE_URL`,
+  `APICC_API_KEY`, `APICC_BASE_URL`,
   `FRONTEND_URL` + `BACKEND_PUBLIC_URL` (both = the Vercel app URL). See the
   full table + Atlas Network Access note (`0.0.0.0/0`, since serverless IPs
   change) in the root `README.md` → "Deploy on Vercel".
-- **Limits:** Hobby plan invocations are capped at 10s (icksms requests time
-  out at 10s too); Pro raises it. First request after idle pays a cold start.
+- **Limits:** Hobby plan invocations are capped at 10s (provider requests
+  time out at 10s too); Pro raises it. First request after idle pays a cold start.
 - **Local check:** `npm run test:serverless` (5 checks through the real
   handler) or `vercel dev` at the repo root (Vercel CLI, needs login).
 
@@ -369,13 +436,14 @@ project) calls the backend same-origin, so no separate backend URL is needed.
 
 - **SMS:** `src/providers/` — the `simulated` provider returns a random
   6-digit code and codes auto-arrive ~7s after purchase, exactly like the old
-  frontend demo timer. The `icksms` provider (`src/providers/icksms.ts`) is
-  wired in and multi-provider-ready, but it is **not live until the key is
-  set**: set `SMS_PROVIDER=icksms` + `ICKSMS_API_KEY` in `backend/.env` (see
-  "Providers" above) and confirm the endpoint paths in `ENDPOINTS` against
-  the icksms API docs page — each path is still marked VERIFY. Until then,
-  every server falls back to simulated with a console warning. The reseller
-  API is not connected (separate provider, later).
+  frontend demo timer. The `icksms` (`src/providers/icksms.ts`) and `apicc`
+  (`src/providers/apicc.ts`) providers are wired in against their real
+  documented endpoints, but neither is **live until its key/token is set**:
+  `SMS_PROVIDER=icksms` + `ICKSMS_API_KEY`, or `SMS_PROVIDER=apicc` +
+  `APICC_API_KEY`, in `backend/.env` (see "Providers" above), then
+  `npm run verify-provider`. Until then, every server falls back to
+  simulated with a console warning. The icksms reseller API is not connected
+  (separate provider, later).
 - **Payments:** `src/services/payments.ts` — top-ups use the operator's own
   receiving addresses from env (`WALLET_USDT_TRC20_ADDRESS`, etc.) and are
   credited only after the operator verifies the payment and approves it

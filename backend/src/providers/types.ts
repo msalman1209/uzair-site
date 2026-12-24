@@ -6,8 +6,11 @@ import { ApiError } from "../utils";
  * implements this interface, register it in providers/registry.ts, add its
  * env vars — no changes to routes, the database, or the frontend.
  *
- * NOTE on money: amounts are USDT on the provider side (≈ USD 1:1).
- * `price` on a rented number is what the PROVIDER charged us (its cost).
+ * NOTE on money: amounts are USDT on the provider side (≈ USD 1:1) for
+ * icksms. api.cc is the exception: its amounts are plain numbers with no
+ * documented currency code (yuan implied) and are recorded raw — see the
+ * currency caveat in providers/apicc.ts. `price` on a rented number is
+ * what the PROVIDER charged us (its cost).
  * What OUR user pays is the catalog retail price, computed server-side in
  * routes/numbers.ts and stored on the activation as `price`. The two are
  * deliberately separate.
@@ -29,7 +32,7 @@ export interface RentedNumber {
   number: string;
   /** Provider rental expiry as a ms epoch, or null if the provider gives none. */
   expiresAt: number | null;
-  /** What the provider charged, in USDT, or null if the provider does not report it. */
+  /** What the provider charged (USDT for icksms; raw implied-CNY for api.cc), or null if unreported. */
   price: number | null;
 }
 
@@ -77,7 +80,7 @@ export interface NumberProvider {
   readonly isReal: boolean;
   /** True when the provider is usable right now (e.g. its API key is set). */
   isConfigured(): boolean;
-  /** Provider account balance in USDT. Simulated provider: Infinity (demo). */
+  /** Provider account balance (USDT for icksms; raw implied-CNY for api.cc). Simulated: Infinity. */
   getBalance(): Promise<number>;
   /** Provider's service list (raw provider payload — shape varies per provider). */
   listServices(): Promise<unknown>;

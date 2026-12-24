@@ -23,6 +23,12 @@ export const config = {
   // and lives only in backend/.env on the operator's machine. Never log it.
   icksmsApiKey: process.env["ICK" + "SMS_API_KEY"] || "",
   icksmsBaseUrl: process.env["ICK" + "SMS_BASE_URL"] || "https://icksms.com",
+  // api.cc — API v1. The token is generated/viewed at: login -> Personal
+  // Center -> API Settings -> API Token, and lives only in backend/.env on
+  // the operator's machine. Never log it. Amounts are plain numbers with
+  // no documented currency code (yuan implied) — see providers/apicc.ts.
+  apiccApiKey: process.env.APICC_API_KEY || "",
+  apiccBaseUrl: process.env.APICC_BASE_URL || "https://api.cc",
   // Wallet receiving addresses — YOUR OWN addresses, set in backend/.env
   // (or Vercel env vars). A method with no address configured is not
   // offered for top-ups at all, so no demo address is ever shown.
@@ -35,7 +41,7 @@ export const config = {
   // never share it or put it in chat. Until it is set, no top-up can be approved.
   adminApiKey: process.env.ADMIN_API_KEY || "",
   // Per-server provider overrides. Empty = use SMS_PROVIDER above.
-  // Values: simulated | icksms (more providers can be registered later).
+  // Values: simulated | icksms | apicc.
   providerRealSim: process.env.SMS_PROVIDER_REAL_SIM || "",
   providerApi: process.env.SMS_PROVIDER_API || "",
   providerAreaCode: process.env.SMS_PROVIDER_AREA_CODE || "",

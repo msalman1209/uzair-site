@@ -59,18 +59,22 @@ A separate Express + TypeScript backend lives in `backend/` — see
 - **Providers section (`/dashboard/providers`)** — admin-only sidebar page
   guarded by `ADMIN_API_KEY` (kept only in browser session storage). It shows
   Simulated, icksms (live USDT balance only when `ICKSMS_API_KEY` is configured)
-  and api.cc (not connected yet — API docs pending), plus which provider serves
-  each of the four servers. No API key is ever shown.
+  and api.cc (live balance only when `APICC_API_KEY` is configured; amounts are
+  plain numbers, yuan implied — the api.cc docs name no currency code), plus
+  which provider serves each of the four servers. No API key is ever shown.
 - **Test it:** `cd backend && npm run smoke:mongo` (35 end-to-end checks against a
   fresh in-memory MongoDB — no MongoDB install needed), or `npm run smoke`
   against a running backend with MongoDB configured.
 
 ## Demo nature — important
 
-**SMS codes are simulated demo data. No real phone numbers or SMS provider
-are connected.** Top-ups use your own configured receiving addresses and are
-credited only after you verify and approve the payment — never send crypto
-to an address until you have set your own in `backend/.env`.
+**SMS codes are simulated demo data until a real provider key is set.** The
+icksms and api.cc providers are wired in against their real documented
+endpoints, but neither is live until its key/token is configured
+(`ICKSMS_API_KEY` / `APICC_API_KEY` in `backend/.env`, see
+`backend/README.md` → "Providers"). Top-ups use your own configured receiving
+addresses and are credited only after you verify and approve the payment —
+never send crypto to an address until you have set your own in `backend/.env`.
 
 ## How to run
 
@@ -100,9 +104,11 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | --- | --- |
      | `MONGODB_URI` | Your MongoDB Atlas connection string, e.g. `mongodb+srv://<user>:<password>@<cluster>/<db>?retryWrites=true&w=majority` |
      | `JWT_SECRET` | A long random secret — generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Required on Vercel**: without it every cold start invents a new secret and all users get logged out. |
-     | `SMS_PROVIDER` | `simulated` (default) or `icksms` |
+     | `SMS_PROVIDER` | `simulated` (default), `icksms` or `apicc` |
      | `ICKSMS_API_KEY` | Only if `SMS_PROVIDER=icksms` — generate it on the icksms API docs page (https://icksms.com/app/apidoc, "你的 API Key" card → Generate/Reset) |
      | `ICKSMS_BASE_URL` | `https://icksms.com` (default) |
+     | `APICC_API_KEY` | Only if `SMS_PROVIDER=apicc` — generate/view the API Token at api.cc → Personal Center → API Settings |
+     | `APICC_BASE_URL` | `https://api.cc` (default) |
      | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
      | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |
      Do **not** set `NEXT_PUBLIC_API_URL` on Vercel: the frontend defaults to
@@ -116,7 +122,7 @@ whole site deploys as **one Vercel project** — no separate backend server.
   4. Redeploy after changing env vars, then check
      `https://<your-app>.vercel.app/api/health` → `{"status":"ok"}`.
 - **Limits to know:** on the Vercel Hobby plan a function invocation is
-  capped at 10 seconds — a slow provider call (icksms has a 10s request
+  capped at 10 seconds — a slow provider call (providers have a 10s request
   timeout) can hit that; the Pro plan raises it. Cold starts add ~1s on the
   first request after idle. Data lives in MongoDB, so nothing is lost between
   invocations; the simulated ~7s SMS delivery is time-based (evaluated when

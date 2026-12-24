@@ -141,9 +141,10 @@ await check("catalog (4 servers, 52 services, 15 countries)", async () => {
 await check("providers status (JWT, no provider balance)", async () => {
   const r = await req("/api/providers/status", { token });
   expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
-  expect(r.json?.providers?.length === 2, `providers=${r.json?.providers?.length}`);
+  expect(r.json?.providers?.length === 3, `providers=${r.json?.providers?.length}`);
   expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
   expect(!("balance" in (r.json?.icksms || {})), "status must not expose icksms balance");
+  expect(!("balance" in (r.json?.apicc || {})), "status must not expose api.cc balance");
   expect(!r.text.includes(adminKey), "status response leaked admin key");
   return `HTTP ${r.status}`;
 });
@@ -161,7 +162,10 @@ await check("providers admin (simulated + icksms + api.cc, no secrets)", async (
   expect(byId.simulated?.configured === true && byId.simulated?.real === false, "simulated provider missing/wrong");
   expect(byId.icksms?.real === true && byId.icksms?.balanceUnit === "USDT", "icksms provider missing/wrong");
   if (!byId.icksms.configured) expect(byId.icksms.balance === null, "unconfigured icksms must not invent a balance");
-  expect(byId.apicc?.connected === false && byId.apicc?.configured === false && byId.apicc?.balance === null, "api.cc must be honestly not connected");
+  expect(byId.apicc?.real === true && byId.apicc?.balanceUnit === "CNY", "api.cc provider missing/wrong");
+  if (!byId.apicc.configured) {
+    expect(byId.apicc.connected === false && byId.apicc.balance === null, "unconfigured api.cc must not invent a balance");
+  }
   expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
   expect(!r.text.includes(adminKey), "admin response leaked admin key");
   expect(!/api[_-]?key/i.test(r.text), "admin response contains API-key material/field");

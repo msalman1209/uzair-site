@@ -91,7 +91,7 @@ export function toServiceSlug(serviceName: string): string {
  * or "United States") against our ISO country code. The market's country
  * param is a fuzzy name filter, so exact icksms spellings are not relied on.
  */
-const COUNTRY_ALIASES: Record<string, string[]> = {
+export const COUNTRY_ALIASES: Record<string, string[]> = {
   US: ["united states", "usa", "us", "america", "united states of america"],
   GB: ["united kingdom", "uk", "gb", "great britain", "england"],
   CA: ["canada", "ca"],
@@ -109,7 +109,7 @@ const COUNTRY_ALIASES: Record<string, string[]> = {
   UA: ["ukraine", "ua"],
 };
 
-function countryMatches(rowCountry: string | undefined, isoCode: string): boolean {
+export function countryMatches(rowCountry: string | undefined, isoCode: string): boolean {
   if (!rowCountry) return false;
   const row = rowCountry.trim().toLowerCase();
   if (!row) return false;
