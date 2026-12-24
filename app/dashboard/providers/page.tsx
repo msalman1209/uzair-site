@@ -30,7 +30,6 @@ function formatBalance(provider: ApiAdminProvider) {
 
 function StatusBadge({ provider }: { provider: ApiAdminProvider }) {
   if (provider.id === "simulated") return <span className="badge-indigo">Demo</span>;
-  if (provider.id === "apicc") return <span className="badge-amber">Not connected yet</span>;
   if (!provider.configured) return <span className="badge-amber">Not configured</span>;
   if (provider.error) return <span className="badge-red">Balance check failed</span>;
   return <span className="badge-emerald">Connected</span>;
@@ -211,7 +210,7 @@ export default function ProvidersPage() {
                         {provider.configured ? "Yes" : "No"}
                       </span>
                     </div>
-                    {provider.id === "icksms" && (
+                    {provider.real && (
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-500">Balance</span>
                         <span className="font-display font-bold text-slate-900">
@@ -223,7 +222,7 @@ export default function ProvidersPage() {
 
                   <p className="mt-5 text-sm leading-6 text-slate-500">{provider.note}</p>
 
-                  {provider.id === "icksms" && provider.baseUrl && (
+                  {provider.real && provider.baseUrl && (
                     <p className="mt-3 break-all font-mono text-xs text-slate-400">{provider.baseUrl}</p>
                   )}
 
@@ -247,14 +246,30 @@ export default function ProvidersPage() {
                     </div>
                   )}
 
-                  {provider.id === "icksms" && provider.configured && provider.error && (
-                    <p className="input-error mt-4">Balance check failed: {provider.error}</p>
+                  {provider.id === "apicc" && !provider.configured && (
+                    <div className="mt-4 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-800 ring-1 ring-inset ring-amber-600/20">
+                      <p className="font-semibold">Next step</p>
+                      <p className="mt-1">
+                        Log in at{" "}
+                        <a
+                          href="https://api.cc/user/account/apiDocs"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold underline decoration-amber-400 underline-offset-2 hover:text-amber-950"
+                        >
+                          api.cc
+                        </a>
+                        , open <span className="font-semibold">Personal Center → API Settings</span> and
+                        generate/view your <span className="font-semibold">API Token</span>, then set{" "}
+                        <span className="font-mono font-semibold">APICC_API_KEY</span> in backend/.env (and{" "}
+                        <span className="font-mono font-semibold">SMS_PROVIDER=apicc</span> or a per-server
+                        override) and restart the backend.
+                      </p>
+                    </div>
                   )}
 
-                  {provider.id === "apicc" && (
-                    <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-500 ring-1 ring-inset ring-slate-200">
-                      No balance or live status is shown until the api.cc API is connected.
-                    </p>
+                  {provider.real && provider.configured && provider.error && (
+                    <p className="input-error mt-4">Balance check failed: {provider.error}</p>
                   )}
                 </section>
               );

@@ -2,16 +2,19 @@ import { Router } from "express";
 import { config } from "../config";
 import { requireAdminKey, requireAuth } from "../middleware/auth";
 import { listProviders, providerStatusPerServer, resolveProvider } from "../providers/registry";
+import type { NumberProvider } from "../providers/types";
 
 /**
  * Provider status.
  *
  * GET /status (JWT auth) is safe for any signed-in user: it reports which
  * providers are wired up and which one serves each server, but deliberately
- * does NOT include the operator's provider balance.
+ * does NOT include the operator's provider balances.
  *
  * GET /admin (X-Admin-Key auth) is the operator view used by the dashboard
- * Providers section. It may include the live icksms USDT balance.
+ * Providers section. It may include the live icksms USDT balance and the
+ * live api.cc balance (plain number, yuan implied — the api.cc docs name
+ * no currency code; see providers/apicc.ts).
  *
  * Neither endpoint ever exposes any API key.
  */
@@ -19,6 +22,7 @@ const router = Router();
 
 router.get("/status", requireAuth, (_req, res) => {
   const icksms = resolveProvider("icksms");
+  const apicc = resolveProvider("apicc");
 
   res.json({
     providers: listProviders(),
@@ -26,23 +30,32 @@ router.get("/status", requireAuth, (_req, res) => {
     icksms: {
       configured: icksms.isConfigured(),
     },
+    apicc: {
+      configured: apicc.isConfigured(),
+    },
   });
 });
+
+/** Live balance for a configured real provider; honest nulls otherwise. */
+async function liveBalance(
+  provider: NumberProvider,
+): Promise<{ balance: number | null; error: string | null }> {
+  if (!provider.isConfigured()) return { balance: null, error: null };
+  try {
+    return { balance: await provider.getBalance(), error: null };
+  } catch (e) {
+    return { balance: null, error: e instanceof Error ? e.message : "Provider balance check failed" };
+  }
+}
 
 router.get("/admin", requireAdminKey, async (_req, res) => {
   const simulated = resolveProvider("simulated");
   const icksms = resolveProvider("icksms");
+  const apicc = resolveProvider("apicc");
   const icksmsConfigured = icksms.isConfigured();
+  const apiccConfigured = apicc.isConfigured();
 
-  let icksmsBalance: number | null = null;
-  let icksmsError: string | null = null;
-  if (icksmsConfigured) {
-    try {
-      icksmsBalance = await icksms.getBalance();
-    } catch (e) {
-      icksmsError = e instanceof Error ? e.message : "Provider balance check failed";
-    }
-  }
+  const [icksmsLive, apiccLive] = await Promise.all([liveBalance(icksms), liveBalance(apicc)]);
 
   res.json({
     providers: [
@@ -63,24 +76,29 @@ router.get("/admin", requireAdminKey, async (_req, res) => {
         real: true,
         configured: icksmsConfigured,
         connected: icksmsConfigured,
-        balance: icksmsBalance,
+        balance: icksmsLive.balance,
         balanceUnit: "USDT",
-        error: icksmsError,
+        error: icksmsLive.error,
         baseUrl: config.icksmsBaseUrl,
         note: icksmsConfigured
           ? "Real provider configured; balance is fetched live from icksms."
           : "Not configured yet — no icksms API key is set.",
       },
       {
-        id: "apicc",
-        name: "api.cc",
+        id: apicc.id,
+        name: apicc.name,
         real: true,
-        configured: false,
-        connected: false,
-        balance: null,
-        balanceUnit: null,
-        error: null,
-        note: "Not connected yet — API docs pending",
+        configured: apiccConfigured,
+        connected: apiccConfigured,
+        balance: apiccLive.balance,
+        // The api.cc docs name no currency code; yuan is implied by a fee
+        // example, so the unit is labelled CNY with that caveat in the note.
+        balanceUnit: "CNY",
+        error: apiccLive.error,
+        baseUrl: config.apiccBaseUrl,
+        note: apiccConfigured
+          ? "Real provider configured; balance is fetched live from api.cc. Amounts are plain numbers — the docs name no currency code (yuan implied), so the unit is labelled CNY."
+          : "Not configured yet — no api.cc API token is set.",
       },
     ],
     servers: providerStatusPerServer(),

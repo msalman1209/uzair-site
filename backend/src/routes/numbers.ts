@@ -49,7 +49,7 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
     let number = randomNumber(country);
     if (provider.isReal) {
       if (!provider.isConfigured()) {
-        console.warn(`[backend] Provider "${provider.id}" for server "${serverId}" is not configured (no API key) — falling back to simulated numbers. Set ICKSMS_API_KEY in backend/.env.`);
+        console.warn(`[backend] Provider "${provider.id}" for server "${serverId}" is not configured (no API key) — falling back to simulated numbers. Set ${provider.id === "apicc" ? "APICC_API_KEY" : "ICKSMS_API_KEY"} in backend/.env.`);
       } else {
         try {
           const rented = await provider.rentNumber({ service: svc.name, countryCode: country.code, serverId });
@@ -61,7 +61,7 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
         } catch (e) {
           if (e instanceof ProviderError) {
             if (e.kind === "insufficient_provider_balance")
-              throw new ApiError(402, "Provider balance low — top up your icksms account (USDT) to rent real numbers.");
+              throw new ApiError(402, provider.id === "apicc" ? "Provider balance low — top up your api.cc account to rent real numbers." : "Provider balance low — top up your icksms account (USDT) to rent real numbers.");
             if (e.kind === "no_stock" || e.kind === "not_found")
               throw new ApiError(402, `No ${svc.name} numbers available for ${country.name} right now — try another service or country.`);
             if (e.kind === "rate_limited")

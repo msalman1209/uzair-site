@@ -1,4 +1,5 @@
 import { config } from "../config";
+import { ApiCcProvider } from "./apicc";
 import { IckSmsProvider } from "./icksms";
 import { SimulatedNumberProvider } from "./simulated";
 import type { NumberProvider } from "./types";
@@ -23,6 +24,7 @@ export const SERVER_IDS: ServerId[] = ["real-sim", "api", "area-code", "global"]
 const factories: Record<string, () => NumberProvider> = {
   simulated: () => new SimulatedNumberProvider(),
   icksms: () => new IckSmsProvider(),
+  apicc: () => new ApiCcProvider(),
 };
 
 /** Resolve a provider by id. Unknown ids warn and fall back to simulated. */
