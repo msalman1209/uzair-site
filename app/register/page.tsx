@@ -6,7 +6,7 @@ import { useStore } from "@/lib/store";
 import { ApiError } from "@/lib/api";
 import AuthShell from "@/components/AuthShell";
 export default function Register() {
-  const { register, setNotify } = useStore(); const router = useRouter();
+  const { register, setNotify, offline, ready } = useStore(); const router = useRouter();
   const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [referral, setReferral] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => { try { const ref = new URLSearchParams(window.location.search).get("ref"); if (ref) setReferral(ref.toUpperCase()); } catch {} }, []);
   const submit = async (e: React.FormEvent) => {
@@ -43,7 +43,7 @@ export default function Register() {
         <label className="label">Referral code <span className="font-normal text-slate-400">(optional)</span>
           <input value={referral} onChange={e => setReferral(e.target.value.toUpperCase())} placeholder="e.g. MUHAMMAD25" className="input mt-1.5" />
         </label>
-        <button disabled={busy} className="btn-primary w-full !py-3 !text-base">{busy ? "Creating account…" : "Create account"}</button>
+        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Creating account…" : "Create account"}</button>
       </form>
       <p className="mt-6 text-center text-sm text-slate-500">Already have an account? <Link href="/login" className="font-semibold text-indigo-600">Log in</Link></p>
     </AuthShell>

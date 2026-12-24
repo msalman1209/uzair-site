@@ -9,7 +9,9 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
   the 4 servers (Real Sim, API Server, Area Code, Global OTP), 3-step how-it-works, FAQ.
 - **Auth (`/login`, `/register`, `/forgot-password`)** — with the backend running,
   real accounts: bcrypt-hashed passwords, JWT sessions. New accounts start at $0.00 — top up to buy numbers.
-  If the backend is offline, demo login (any email + password) is used instead.
+  If the backend is offline, login is impossible and the site shows a
+  "Server unavailable" notice with a Retry button — there is no silent demo
+  fallback (see "Offline behaviour" below).
 - **Dashboard (`/dashboard`)** — dark sidebar + light content, mobile-collapsible.
   - **Overview** — balance, active numbers, codes received, total spent, recent transactions.
   - **Buy Number** — 4 server tabs, 48+ services with search + category filter,
@@ -29,8 +31,22 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
 
 All dashboard state lives in a React context (`lib/store.tsx`). When the Node.js
 backend is running, the backend is the source of truth (accounts, wallet,
-numbers, API keys, referrals are stored in MongoDB); if the backend is offline,
-the store falls back to its local `localStorage` demo (`uzair-site-store-v1`).
+numbers, API keys, referrals are stored in MongoDB).
+
+## Offline behaviour — no silent demo fallback
+
+If the backend health check fails, the site enters an honest **offline** state:
+a persistent "Server unavailable — please try again in a few minutes." banner
+with a **Retry** button (re-runs the health check and recovers when the backend
+is back), no fake user/balance/numbers, and login/register/buy/top-up cannot
+succeed. Any stale demo state in `localStorage` (`uzair-site-store-v1`) is
+cleared, so an old fake session can never reappear as a logged-in user.
+
+A localStorage demo mode exists **only** behind the explicit build-time flag
+`NEXT_PUBLIC_DEMO_MODE=1` (UI preview without a backend). Even then, a
+persistent "Demo mode — fake data, not real accounts" banner is shown on every
+page. Default (flag unset or `0`) = no demo, ever. Never set this flag on a
+live/production deployment.
 
 ## Backend (Node.js)
 

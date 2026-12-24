@@ -6,7 +6,7 @@ import { useStore } from "@/lib/store";
 import { ApiError } from "@/lib/api";
 import AuthShell from "@/components/AuthShell";
 export default function Login() {
-  const { login, setNotify, backendMode } = useStore(); const router = useRouter();
+  const { login, setNotify, backendMode, demoMode, offline, ready } = useStore(); const router = useRouter();
   const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,10 +39,10 @@ export default function Login() {
         <div className="flex justify-end">
           <Link href="/forgot-password" className="text-sm font-semibold text-indigo-600 hover:text-indigo-700">Forgot your password?</Link>
         </div>
-        <button disabled={busy} className="btn-primary w-full !py-3 !text-base">{busy ? "Logging in…" : "Log in"}</button>
+        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Logging in…" : "Log in"}</button>
       </form>
       <p className="mt-6 rounded-xl bg-slate-50 px-4 py-3 text-center text-sm leading-6 text-slate-500 ring-1 ring-inset ring-slate-200/70">
-        {backendMode ? "Log in with the account you created." : "Demo: any email + password works (backend offline)."} No account yet? <Link href="/register" className="font-semibold text-indigo-600">Create one</Link>.
+        {backendMode ? "Log in with the account you created." : demoMode ? "Demo mode: any email + password works — fake data, not real accounts." : "Server unavailable — please try again in a few minutes."} No account yet? <Link href="/register" className="font-semibold text-indigo-600">Create one</Link>.
       </p>
     </AuthShell>
   );
