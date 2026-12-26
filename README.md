@@ -6,19 +6,44 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
 ## What it does
 
 - **Landing page (`/`)** — hero, example phone mockup, live catalog highlights,
-  the 4 servers (Real Sim, API Server, Area Code, Global OTP), 3-step how-it-works, FAQ.
+  the five servers (LTR 1 - LowRate Line, LTR 2 - Real SIM, STR 1 - USA Carrier 1,
+  STR 2 - USA Carrier 2, Global OTP) plus the combined All in One view, each card
+  with live service/country counts and from-price, 3-step how-it-works, FAQ.
+  No automatic-refund promise anywhere: cancellation is subject to provider/server rules.
 - **Auth (`/login`, `/register`, `/forgot-password`)** — with the backend running,
   real accounts: bcrypt-hashed passwords, JWT sessions. New accounts start at $0.00 — top up to buy numbers.
   If the backend is offline, login is impossible and the site shows a
   "Server unavailable" notice with a Retry button — there is no silent demo
   fallback (see "Offline behaviour" below).
 - **Dashboard (`/dashboard`)** — dark sidebar + light content, mobile-collapsible.
-  - **Overview** — balance, active numbers, codes received, total spent, recent transactions.
-  - **Buy Number** — 4 server tabs; services, countries, stock and prices are
-    fully dynamic from each server's provider via the backend catalog API
-    (search filters the live list; no static service/country/price lists).
-    Buying deducts from the wallet and creates an activation.
-  - **My Numbers** — activation cards with countdown, copy number/code/API link,
+  - **Overview (Dashboard)** — balance, active numbers, codes received, total spent,
+    recent transactions, quick-buy cards for all six server views.
+  - **Buy Numbers** (`/dashboard/buy?server=<id>`) — sidebar sections OVERVIEW /
+    SERVERS (All in One + the five servers) / ACCOUNT (My Numbers, Wallet, History,
+    API Access, Refer & Earn, Support placeholder, Profile) plus the admin Providers
+    section. Left buy panel + right live Your Numbers panel (received/waiting counts,
+    Refresh, search, copy actions); bookmark/favourite services persist per user email.
+    Services, countries, stock and prices are fully dynamic from `GET /api/catalog`
+    (offers carry `offerId/serverId/carrierLabel/numberType/operatorLabel/cardType/
+    durationLabel`, plus per-server `capabilities`); no static catalog lists.
+    Per server: All in One combined offers with server badges, Single (carrier chips,
+    card type, validity 15–30 days +10%, area-code picker from
+    `GET /api/catalog/prefixes`, quantity 1–20) and Combo (LTR 1 physical bundle,
+    quantity fixed at 1); LTR 1 grid + sticky order bar, validity >15 days +10%,
+    optional area-code picker; LTR 2 service cards + duration tiers; STR 1 state
+    (+20%) and custom area codes (+20%, additive — +40% combined); STR 2 Single / Multiple
+    (quantity per service, 20 total cap) / Specific (check via
+    `POST /api/numbers/check-specific` — an exact number can never be guaranteed,
+    only area-code stock is shown, and exact-number buying stays disabled);
+    Global OTP service-first, then real countries with dial codes and an operator
+    picker. Buying sends `expectedTotal` (the UI-computed total); if the backend
+    replies `409 price_changed` with `currentTotal`, the UI shows
+    "Price changed to $X — review and buy again", refreshes the catalog and never
+    silently retries or charges. After buying you stay on the page and the numbers
+    appear in Your Numbers; partial fulfilment is reported as such.
+  - **My Numbers** — activation cards with expiry label/progress over the real
+    `createdAt → expiresAt` window (days for rentals, 20 minutes for simulated
+    numbers), copy number/code/API link,
     simulated SMS code arriving ~7 seconds after purchase (or via
     "Simulate incoming SMS"), cancel & refund where the server rules allow it.
   - **Wallet** — top-up modal (USDT TRC20 / BTC / ETH
@@ -27,8 +52,10 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
     transaction history. New accounts start at $0.00.
   - **API Access** — generate / show / copy / regenerate an API key, curl example,
     per-number API links.
-  - **Referrals** — referral link, 5% commission, stats and invited-friends demo list.
-  - **Settings** — profile, notification toggles, change password (demo).
+  - **History** — simple wallet transaction history (type/detail/amount/date).
+  - **Refer & Earn** — referral link, 5% commission, stats and invited-friends list.
+  - **Profile** (`/dashboard/settings`) — profile, notification toggles, change password.
+  - **Support** — honest placeholder ("Telegram — coming soon") until a real link exists.
 
 All dashboard state lives in a React context (`lib/store.tsx`). When the Node.js
 backend is running, the backend is the source of truth (accounts, wallet,
@@ -61,6 +88,12 @@ charges from the same cached source.
   rounded to cents with a $0.10 minimum. icksms prices are USDT (treated as
   USD 1:1); api.cc prices are yuan-implied and converted with
   `APICC_CNY_USD_RATE` (default 0.14, keep it current yourself).
+- **api.cc CNY→USD conversion:** with `APICC_FX_LIVE` enabled (backend env),
+  the backend fetches a live CNY→USD rate (Frankfurter/ECB, then Open ER API)
+  and falls back to the last good rate, then to `APICC_CNY_USD_RATE`. With live
+  FX off, `APICC_CNY_USD_RATE` (default `0.14`) is used directly — keep it
+  current yourself. The rate, source and last-fetched time are shown only on
+  the admin Providers page; customers only ever see final USD prices.
 - Provider prices are cached server-side for ~5 minutes (single-flight), so
   page loads never call a provider directly.
 - If a configured provider's prices cannot be fetched, the last good cache
@@ -92,8 +125,10 @@ A separate Express + TypeScript backend lives in `backend/` — see
   ```
 - **What it does:** register/login with hashed passwords (new accounts start at $0.00),
   wallet + simulated crypto top-ups, server-side pricing and buying
-  (402 on insufficient balance), simulated SMS codes that auto-arrive ~7s
-  after purchase, cancel & refund where server rules allow, API keys +
+  (402 on insufficient balance; 409 `price_changed` when `expectedTotal` no
+  longer matches the current quote), simulated SMS codes that auto-arrive ~7s
+  after purchase, cancel & refund only where server rules allow (no automatic
+  refund is promised), API keys +
   public API (`GET /api/v1/numbers`, `GET /api/v1/numbers/:id/sms`,
   per-number `/a/<token>` links), and 5% referral commission credited when a
   referred user buys.
@@ -102,7 +137,11 @@ A separate Express + TypeScript backend lives in `backend/` — see
   Simulated, icksms (live USDT balance only when `ICKSMS_API_KEY` is configured)
   and api.cc (live balance only when `APICC_API_KEY` is configured; amounts are
   plain numbers, yuan implied — the api.cc docs name no currency code), plus
-  which provider serves each of the four servers. No API key is ever shown.
+  which provider serves each server (All in One + the five), plus admin-only
+  pricing/FX: markup %, the current CNY→USD rate, its source
+  (Frankfurter/ECB live, Open ER API live, env fallback, or stale last-good),
+  last-fetched time and whether live FX is on. Regular users never see the rate.
+  No API key is ever shown.
 - **Test it:** `cd backend && npm run smoke:mongo` (35 end-to-end checks against a
   fresh in-memory MongoDB — no MongoDB install needed), or `npm run smoke`
   against a running backend with MongoDB configured.
@@ -151,7 +190,8 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | `APICC_API_KEY` | Only if `SMS_PROVIDER=apicc` — generate/view the API Token at api.cc → Personal Center → API Settings |
      | `APICC_BASE_URL` | `https://api.cc` (default) |
      | `PRICE_MARKUP_PERCENT` | Customer markup over live provider cost (default `20`) |
-     | `APICC_CNY_USD_RATE` | Approximate CNY→USD rate for api.cc prices (default `0.14`; keep current) |
+     | `APICC_CNY_USD_RATE` | Fallback CNY→USD rate for api.cc prices (default `0.14`; keep current) |
+     | `APICC_FX_LIVE` | Enable live CNY→USD fetching (Frankfurter/ECB → Open ER API → stale last-good → `APICC_CNY_USD_RATE` fallback) |
      | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
      | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |
      Do **not** set `NEXT_PUBLIC_API_URL` on Vercel: the frontend defaults to

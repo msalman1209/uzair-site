@@ -1,17 +1,55 @@
 "use client";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { randomCode, randomDemoNumber, randomKey } from "./format";
-import type { ServerId } from "./servers";
+import { serverById } from "./servers";
 import * as api from "./api";
 
 export interface Activation {
-  id: string; service: string; country: string; countryCode: string; server: ServerId; serverName: string;
+  id: string; service: string; country: string; countryCode: string;
+  /** Server id as stored by the backend — a plain string so legacy ids
+   *  (real-sim/api/area-code) never break rendering; use serverById()
+   *  from lib/servers for display names. */
+  server: string; serverName: string;
   number: string; price: number; status: "listening" | "received" | "expired" | "cancelled";
   code: string | null; createdAt: number; expiresAt: number; apiLink: string; refundable: boolean;
 }
 export interface Tx { id: string; type: "topup" | "purchase" | "refund" | "referral"; amount: number; desc: string; date: number; }
 export interface User { name: string; email: string; }
 export interface Referral { name: string; date: string; earned: number; }
+
+/** Expanded buy input (Phase 1). The contract fields are sent to
+ *  POST /api/numbers/buy; the display/demo helper fields never leave
+ *  the browser. expectedTotal is the UI-computed total in USD. */
+export interface BuyInput {
+  serverId: string;
+  offerId?: string;
+  serviceId?: string;
+  countryCode?: string;
+  quantity?: number;
+  cardType?: string;
+  validity?: string;
+  areaCodes?: string[];
+  state?: string;
+  comboServiceIds?: string[];
+  orderType?: string;
+  serviceIds?: string[];
+  expectedTotal: number;
+  // Display/demo helpers (not sent to the backend):
+  service?: string;
+  countryName?: string;
+  serverName?: string;
+  unitPrice?: number;
+  refundable?: boolean;
+  /** Combo/Multiple bundle rows for demo activation creation. */
+  bundle?: { serviceId: string; serviceName: string; price: number; countryCode: string; countryName: string }[];
+}
+export interface BuyResult {
+  activations: Activation[];
+  chargedTotal: number;
+  requestedQuantity: number;
+  fulfilledQuantity: number;
+  partialFailure: boolean | string | null;
+}
 
 interface Store {
   user: User | null;
@@ -24,7 +62,12 @@ interface Store {
   balance: number;
   topUp: (amount: number, method: string, txRef?: string) => Promise<void>;
   activations: Activation[];
-  buy: (a: { serviceId: string; service: string; country: { code: string; name: string }; server: ServerId; serverName: string; price: number; refundable: boolean }) => Promise<Activation | null>;
+  /** Returns null only on insufficient balance. A 409 price_changed
+   *  from the backend is thrown as ApiError (code/currentTotal set) so
+   *  the UI can surface it and refresh — never silently retried. */
+  buy: (a: BuyInput) => Promise<BuyResult | null>;
+  /** Re-read activations/balance from the backend (demo: no-op). */
+  refresh: () => Promise<void>;
   cancelActivation: (id: string) => Promise<void>;
   simulateSms: (id: string) => Promise<void>;
   transactions: Tx[];
@@ -73,7 +116,7 @@ const DEMO_REFERRALS: Referral[] = [
 
 const toActivation = (a: api.ApiActivation): Activation => ({
   id: a.id, service: a.service, country: a.country, countryCode: a.countryCode,
-  server: a.server as ServerId, serverName: a.serverName, number: a.number, price: a.price,
+  server: a.server, serverName: a.serverName || serverById(a.server).name, number: a.number, price: a.price,
   status: a.status, code: a.code, createdAt: a.createdAt, expiresAt: a.expiresAt, apiLink: a.apiLink, refundable: a.refundable,
 });
 
@@ -205,11 +248,52 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setState(p => ({ ...p, user: { name: email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()), email } }));
     const demoTopUp = (amount: number, method: string) =>
       setState(p => ({ ...p, balance: +(p.balance + amount).toFixed(2), transactions: [{ id: `tx-${Date.now()}`, type: "topup", amount, desc: `Top-up via ${method}`, date: Date.now() }, ...p.transactions] }));
-    const demoBuy = (a: { serviceId: string; service: string; country: { code: string; name: string }; server: ServerId; serverName: string; price: number; refundable: boolean }): Activation | null => {
-      if (state.balance < a.price) return null;
-      const act: Activation = { id: `act-${Date.now()}`, service: a.service, country: a.country.name, countryCode: a.country.code, server: a.server, serverName: a.serverName, number: randomDemoNumber(a.country.code), price: a.price, status: "listening", code: null, createdAt: Date.now(), expiresAt: Date.now() + 20 * 60 * 1000, apiLink: `https://nextpva-demo.com/a/${Math.random().toString(36).slice(2, 10)}`, refundable: a.refundable };
-      setState(p => ({ ...p, balance: +(p.balance - a.price).toFixed(2), activations: [act, ...p.activations], transactions: [{ id: `tx-${Date.now()}`, type: "purchase", amount: -a.price, desc: `${a.service} number (${a.serverName})`, date: Date.now() }, ...p.transactions] }));
-      return act;
+    const demoBuy = (a: BuyInput): BuyResult | null => {
+      const total = Math.round(a.expectedTotal * 100) / 100;
+      if (state.balance < total) return null;
+      const quantity = Math.max(1, Math.floor(a.quantity ?? 1));
+      const serverName = a.serverName || serverById(a.serverId).name;
+      const now = Date.now();
+      const mk = (service: string, countryCode: string, countryName: string, price: number, i: number): Activation => ({
+        id: `act-${now}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+        service, country: countryName, countryCode,
+        server: a.serverId, serverName,
+        number: randomDemoNumber(countryCode), price,
+        status: "listening", code: null, createdAt: now,
+        // Simulated numbers expire in 20 minutes; real rental validity
+        // comes from the backend activation, never invented here.
+        expiresAt: now + 20 * 60 * 1000,
+        apiLink: `https://nextpva-demo.com/a/${Math.random().toString(36).slice(2, 10)}`,
+        refundable: a.refundable ?? false,
+      });
+      let activations: Activation[] = [];
+      let requested = quantity;
+      if (a.orderType === "combo" && a.bundle && a.bundle.length > 0) {
+        // Combo = ONE number carrying every bundled service.
+        requested = 1;
+        activations = [mk(a.bundle.map((b) => b.serviceName).join(" + "), a.bundle[0].countryCode, a.bundle[0].countryName, total, 0)];
+      } else if (a.orderType === "multiple" && a.bundle && a.bundle.length > 0) {
+        // Multiple = quantity numbers PER service.
+        requested = a.bundle.length * quantity;
+        let i = 0;
+        for (const b of a.bundle) {
+          for (let q = 0; q < quantity; q++) activations.push(mk(b.serviceName, b.countryCode, b.countryName, b.price, i++));
+        }
+      } else {
+        const unit = a.unitPrice ?? Math.round((total / quantity) * 100) / 100;
+        activations = Array.from({ length: quantity }, (_, i) =>
+          mk(a.service || a.serviceId || "Number", a.countryCode || "US", a.countryName || "United States", unit, i));
+      }
+      const label = a.orderType === "combo"
+        ? `Combo number (${serverName})`
+        : `${a.service || activations[0]?.service || "Number"} number${activations.length > 1 ? ` ×${activations.length}` : ""} (${serverName})`;
+      setState(p => ({
+        ...p,
+        balance: +(p.balance - total).toFixed(2),
+        activations: [...activations, ...p.activations],
+        transactions: [{ id: `tx-${now}`, type: "purchase", amount: -total, desc: label, date: now }, ...p.transactions],
+      }));
+      return { activations, chargedTotal: total, requestedQuantity: requested, fulfilledQuantity: activations.length, partialFailure: null };
     };
 
     // Offline (or still checking): nothing may succeed against fake data.
@@ -286,15 +370,44 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         requireBackendOrDemo();
         if (backendMode) {
           try {
-            const res = await api.buyNumber({ serviceId: a.serviceId, service: a.service, countryCode: a.country.code, serverId: a.server });
+            const res = await api.buyNumber({
+              serverId: a.serverId,
+              offerId: a.offerId,
+              serviceId: a.serviceId,
+              countryCode: a.countryCode,
+              quantity: a.quantity,
+              cardType: a.cardType,
+              validity: a.validity,
+              areaCodes: a.areaCodes && a.areaCodes.length ? a.areaCodes : undefined,
+              state: a.state || undefined,
+              comboServiceIds: a.comboServiceIds && a.comboServiceIds.length ? a.comboServiceIds : undefined,
+              orderType: a.orderType,
+              serviceIds: a.serviceIds && a.serviceIds.length ? a.serviceIds : undefined,
+              expectedTotal: Math.round(a.expectedTotal * 100) / 100,
+            });
             await refreshRef.current();
-            return toActivation(res.activation);
+            const activations = (res.activations && res.activations.length
+              ? res.activations
+              : res.activation ? [res.activation] : []).map(toActivation);
+            return {
+              activations,
+              chargedTotal: res.chargedTotal ?? a.expectedTotal,
+              requestedQuantity: res.requestedQuantity ?? a.quantity ?? activations.length,
+              fulfilledQuantity: res.fulfilledQuantity ?? activations.length,
+              partialFailure: res.partialFailure ?? null,
+            };
           } catch (e) {
             if (e instanceof api.ApiError && e.status === 402) return null; // insufficient balance
+            // 409 price_changed (and everything else) propagates: the UI
+            // surfaces the new price and refreshes; no silent retry/charge.
             throw e;
           }
         }
         return demoBuy(a);
+      },
+      refresh: async () => {
+        if (backendMode) await refreshRef.current();
+        // Demo state is already local and current; nothing to re-read.
       },
       cancelActivation: async (id) => {
         requireBackendOrDemo();

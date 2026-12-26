@@ -7,7 +7,7 @@ export default function SiteFooter() {
       <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-5">
         <div className="lg:col-span-2">
           <Logo dark />
-          <p className="mt-4 max-w-sm text-sm leading-6">Virtual numbers for instant OTP verification. One account, four servers, live provider catalog.</p>
+          <p className="mt-4 max-w-sm text-sm leading-6">Virtual numbers for instant OTP verification. One account, five servers plus All in One, live provider catalog.</p>
           <div className="mt-5 flex flex-wrap gap-2">
             <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">Live services</span>
             <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">Live countries</span>
@@ -17,9 +17,11 @@ export default function SiteFooter() {
         <div>
           <h4 className="font-display text-sm font-bold text-white">Servers</h4>
           <ul className="mt-4 space-y-2.5 text-sm">
-            <li>Real Sim — Non-VoIP</li>
-            <li>API Server</li>
-            <li>Area Code</li>
+            <li>All in One</li>
+            <li>LTR 1 - LowRate Line</li>
+            <li>LTR 2 - Real SIM</li>
+            <li>STR 1 - USA Carrier 1</li>
+            <li>STR 2 - USA Carrier 2</li>
             <li>Global OTP</li>
           </ul>
         </div>

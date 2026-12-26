@@ -1,14 +1,24 @@
 import { config } from "../config";
 import {
   COUNTRY_ALIASES,
+  carrierLabelFor,
   countryMatches,
   normalizeCountry,
   normalizeService,
-  serviceNameMatches,
+  numberTypeFor,
   servicePopularityRank,
   toServiceSlug,
 } from "./catalogNormalize";
-import type { NumberProvider, ProviderCatalogOffer, ProviderSms, RentNumberInput, RentedNumber } from "./types";
+import { parseProviderPrefixes } from "./prefixParse";
+import type {
+  ListPrefixesInput,
+  NumberProvider,
+  ProviderCatalogOffer,
+  ProviderPrefix,
+  ProviderSms,
+  RentNumberInput,
+  RentedNumber,
+} from "./types";
 import { ProviderError, type ProviderErrorKind } from "./types";
 
 /**
@@ -46,6 +56,14 @@ import { ProviderError, type ProviderErrorKind } from "./types";
  * - POST /api/open/renew exists (8 USDT/number, +30 days) but our
  *   NumberProvider interface has no renew and there is no route/UI for it —
  *   not implemented, recorded in backend/README.md for later.
+ * - Prefix targeting (public SDK docs): GET
+ *   /api/v1/numbers/prefix-options?item_key=... lists prefix options with
+ *   stock; buy accepts quantity, prefixes:["1603"] and min_quantity
+ *   (we send min_quantity=1 so a quantity order may partially fulfil and
+ *   the customer is charged only for issued numbers).
+ * - Market rows carry the carrier in the country label ("USA T-Mobile",
+ *   "USA Verizon", "UK-3UK"); STR 1/STR 2 scope on that carrier, LTR 2
+ *   keeps every country. Duration price tiers are retained as variants.
  * - The key itself is NEVER logged and NEVER returned in any API response.
  */
 
@@ -62,6 +80,8 @@ export const ENDPOINTS = {
   services: "/api/v1/projects/market",
   /** POST /api/open/buy — item_key MUST be a price_tiers[].item_key. */
   rentNumber: "/api/open/buy",
+  /** GET /api/v1/numbers/prefix-options?item_key=... — prefix stock options. */
+  prefixes: "/api/v1/numbers/prefix-options",
   /** GET /api/open/code — params: number OR order_id, wait 0–30. */
   getSms: "/api/open/code",
   /** GET /api/open/numbers — list; used to look up one order's details. */
@@ -156,6 +176,18 @@ interface TierChoice {
   minDays: number | null;
   maxDays: number | null;
   rowName: string;
+  carrierLabel: string | null;
+  numberType: "physical" | "virtual" | "unknown";
+  durationLabel: string | null;
+}
+
+function durationLabelFor(minDays: number | null, maxDays: number | null, label?: string): string | null {
+  if (minDays !== null && maxDays !== null) {
+    if (minDays === maxDays) return minDays === 1 ? "1 day" : `${minDays} days`;
+    return `${minDays}-${maxDays} days`;
+  }
+  if (maxDays !== null) return maxDays === 1 ? "1 day" : `${maxDays} days`;
+  return label || null;
 }
 
 function tierChoices(rows: MarketRow[]): (TierChoice & { serviceId: string; serviceName: string; countryCode: string; countryName: string })[] {
@@ -164,6 +196,10 @@ function tierChoices(rows: MarketRow[]): (TierChoice & { serviceId: string; serv
     const service = normalizeService(row.name);
     const country = normalizeCountry(row.country);
     if (!service || !country) continue;
+    // Carrier/number type come from the provider country label
+    // ("USA T-Mobile" / "USA Verizon" / "UK-3UK"); unknown stays unknown.
+    const carrierLabel = carrierLabelFor(row.country) ?? carrierLabelFor(row.name);
+    const numberType = numberTypeFor(row.country);
     for (const tier of row.price_tiers ?? []) {
       if (tier.is_available === false) continue;
       if (!Number.isFinite(tier.price) || tier.price <= 0) continue;
@@ -184,6 +220,9 @@ function tierChoices(rows: MarketRow[]): (TierChoice & { serviceId: string; serv
         minDays,
         maxDays,
         rowName: row.name,
+        carrierLabel,
+        numberType,
+        durationLabel: durationLabelFor(minDays, maxDays, tier.label),
       });
     }
   }
@@ -452,14 +491,17 @@ export class IckSmsProvider implements NumberProvider {
   }
 
   /**
-   * Dynamic catalog offers for services/pricing.ts: every provider service
-   * and country in the live market, cheapest in-stock tier per pair.
-   * Live tier fields are `price` + `available_count` (verified from
-   * Muhammad's verify-provider output, 2026-12-26).
+   * Dynamic catalog offer variants for services/pricing.ts: every provider
+   * service, country, carrier row and duration tier in the live market.
+   * Pricing scopes them per server (LTR 2 all countries, STR 1 T-Mobile,
+   * STR 2 Verizon) and dedupes exact variants to the cheapest. Live tier
+   * fields are `price` + `available_count` (verified from Muhammad's
+   * verify-provider output, 2026-12-26). icksms has no card types, so
+   * cardType is null (the picker is hidden for icksms servers).
    */
   async listCatalogOffers(): Promise<ProviderCatalogOffer[]> {
     const rows = await this.fetchMarketRows();
-    return cheapestChoices(rows)
+    return tierChoices(rows)
       .map((choice) => ({
         serviceId: choice.serviceId,
         serviceName: choice.serviceName,
@@ -472,14 +514,35 @@ export class IckSmsProvider implements NumberProvider {
         validityLabel: choice.validityLabel,
         minDays: choice.minDays,
         maxDays: choice.maxDays,
+        carrierLabel: choice.carrierLabel,
+        numberType: choice.numberType,
+        operatorLabel: choice.carrierLabel,
+        cardType: null,
+        durationLabel: choice.durationLabel,
       }))
       .sort(
         (a, b) =>
           servicePopularityRank(a.serviceId) - servicePopularityRank(b.serviceId) ||
           (b.stock ?? -1) - (a.stock ?? -1) ||
           a.serviceName.localeCompare(b.serviceName) ||
-          a.countryName.localeCompare(b.countryName),
+          a.countryName.localeCompare(b.countryName) ||
+          a.providerPrice - b.providerPrice,
       );
+  }
+
+  /**
+   * Prefix options with stock for one market item:
+   * GET /api/v1/numbers/prefix-options?item_key=... (public SDK docs).
+   * Parsed loosely; geographic enrichment happens in services/pricing.ts.
+   */
+  async listPrefixes(input: ListPrefixesInput): Promise<ProviderPrefix[]> {
+    if (!input.providerItemRef) {
+      throw new ProviderError("bad_request", 400, "icksms prefix options need a catalog item");
+    }
+    const data = await this.request<unknown>(
+      withQuery(ENDPOINTS.prefixes, { item_key: input.providerItemRef }),
+    );
+    return parseProviderPrefixes(data);
   }
 
   /**
@@ -574,6 +637,24 @@ export class IckSmsProvider implements NumberProvider {
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {
+    const [first] = await this.rentNumbers({ ...input, quantity: 1 });
+    if (!first) {
+      throw new ProviderError("no_stock", 409, "icksms issued no number for this order");
+    }
+    return first;
+  }
+
+  /**
+   * Rent `quantity` numbers of one exact tier in a single buy call.
+   * Prefix targeting: area codes are converted to icksms prefix format
+   * ("262" -> "1262"; an already-prefixed "1262" from the picker is kept).
+   * min_quantity=1 lets the provider partially fulfil; the caller charges
+   * only for issued numbers. Combo bundles are api.cc-only.
+   */
+  async rentNumbers(input: RentNumberInput): Promise<RentedNumber[]> {
+    if (input.comboProviderItemRefs?.length) {
+      throw new ProviderError("not_supported", 400, "Combo bundles are not supported on this server");
+    }
     // Orders MUST use a price_tiers[].item_key (the outer item_key /
     // unit_price are project info only), so resolve the service + country to
     // the cheapest available tier first, then buy that tier.
@@ -586,38 +667,71 @@ export class IckSmsProvider implements NumberProvider {
           minDays: null,
           maxDays: null,
           rowName: input.service,
+          carrierLabel: null,
+          numberType: "unknown" as const,
+          durationLabel: null,
         }
       : findCheapestTier(await this.fetchMarketRows(), input.service, input.countryCode, input.serviceId);
+    const quantity = Math.max(1, Math.min(20, Math.floor(input.quantity ?? 1)));
+    const prefixes = (input.areaCodes ?? [])
+      .map((a) => a.replace(/\D/g, ""))
+      .filter(Boolean)
+      .map((digits) => (digits.length === 3 ? `1${digits}` : digits));
+    const body: Record<string, unknown> = {
+      item_key: tier.itemKey,
+      quantity,
+      // Idempotency: a fresh id per order; same id within 180s would replay
+      // the original order, reuse after 180s returns 409.
+      client_request_id: generateClientRequestId(),
+    };
+    if (quantity > 1) body.min_quantity = 1;
+    if (prefixes.length > 0) {
+      body.prefixes = [...new Set(prefixes)];
+      body.min_quantity = 1;
+    }
     const data = await this.request<Record<string, unknown>>(ENDPOINTS.rentNumber, {
       method: "POST",
-      body: {
-        item_key: tier.itemKey,
-        quantity: 1,
-        // Idempotency: a fresh id per order; same id within 180s would replay
-        // the original order, reuse after 180s returns 409.
-        client_request_id: generateClientRequestId(),
-      },
+      body,
     });
     const numbers = Array.isArray(data.numbers) ? data.numbers : [];
-    const first = (numbers[0] && typeof numbers[0] === "object" ? numbers[0] : {}) as Record<string, unknown>;
     const orderId = data.order_id;
-    const number = pickField(first, ["number", "number_str", "phone", "phone_number"]);
-    if (typeof orderId !== "string" || typeof number !== "string") {
+    const rented: RentedNumber[] = [];
+    for (const entry of numbers) {
+      const item = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+      const number = pickField(item, ["number", "number_str", "phone", "phone_number"]);
+      if (typeof number !== "string" && typeof number !== "number") continue;
+      const numberStr = String(number);
+      const ownId = pickField(item, ["order_id", "id", "activation_id"]);
+      rented.push({
+        // Single-number orders keep the order id (existing behaviour).
+        // Multi-number orders poll by the number itself when entries share
+        // one order id, so each activation reads its own SMS.
+        providerActivationId:
+          typeof ownId === "string" && ownId
+            ? ownId
+            : numbers.length <= 1 && typeof orderId === "string"
+              ? orderId
+              : numberStr,
+        number: numberStr,
+        expiresAt: asMsEpoch(item.expires_at_ts) ?? parseIsoDate(item.expires_at),
+        price: null, // filled below from the order total / tier price
+      });
+    }
+    if (rented.length === 0) {
       throw new ProviderError(
         "unavailable",
         502,
         "icksms buy response did not include an order id and phone number",
       );
     }
-    const expiresAt = asMsEpoch(first.expires_at_ts) ?? parseIsoDate(first.expires_at);
-    // What the provider charged for this order (quantity 1).
-    const price = asNumber(pickField(data, ["charged_amount_usdt", "total_cost", "unit_price"])) ?? (tier.unitPrice > 0 ? tier.unitPrice : null);
-    return {
-      providerActivationId: orderId,
-      number,
-      expiresAt,
-      price,
-    };
+    // What the provider charged for this order, split per issued number.
+    const chargedTotal = asNumber(pickField(data, ["charged_amount_usdt", "total_cost"]));
+    const unitPrice =
+      chargedTotal !== null
+        ? chargedTotal / rented.length
+        : (asNumber(pickField(data, ["unit_price"])) ?? (tier.unitPrice > 0 ? tier.unitPrice : null));
+    for (const r of rented) r.price = unitPrice;
+    return rented;
   }
 
   async getSms(providerActivationId: string): Promise<ProviderSms> {

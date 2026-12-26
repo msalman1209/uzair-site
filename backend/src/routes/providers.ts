@@ -3,6 +3,7 @@ import { config } from "../config";
 import { requireAdminKey, requireAuth } from "../middleware/auth";
 import { listProviders, providerStatusPerServer, resolveProvider } from "../providers/registry";
 import type { NumberProvider } from "../providers/types";
+import { apiccFx } from "../services/fx";
 
 /**
  * Provider status.
@@ -55,7 +56,11 @@ router.get("/admin", requireAdminKey, async (_req, res) => {
   const icksmsConfigured = icksms.isConfigured();
   const apiccConfigured = apicc.isConfigured();
 
-  const [icksmsLive, apiccLive] = await Promise.all([liveBalance(icksms), liveBalance(apicc)]);
+  const [icksmsLive, apiccLive, fx] = await Promise.all([
+    liveBalance(icksms),
+    liveBalance(apicc),
+    apiccFx.getRate(),
+  ]);
 
   res.json({
     providers: [
@@ -102,10 +107,17 @@ router.get("/admin", requireAdminKey, async (_req, res) => {
       },
     ],
     servers: providerStatusPerServer(),
-    // Operator-only pricing settings (never in the public catalog/status).
+    // Operator-only pricing settings (never in the public catalog/status;
+    // regular users never see the FX rate or provider cost).
     pricing: {
       markupPercent: config.priceMarkupPercent,
-      apiccCnyUsdRate: config.apiccCnyUsdRate,
+      apiccCnyUsdRate: fx.rate,
+      apiccFx: {
+        rate: fx.rate,
+        source: fx.source,
+        fetchedAt: fx.fetchedAt,
+        liveEnabled: fx.liveEnabled,
+      },
     },
   });
 });

@@ -31,7 +31,13 @@ export const config = {
   mongodbUri: process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/uzair-site",
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:3000",
   backendPublicUrl: process.env.BACKEND_PUBLIC_URL || `http://localhost:${process.env.PORT || 4000}`,
-  smsProvider: process.env.SMS_PROVIDER || "simulated",
+  // Global provider switch. Empty means NOT explicitly set: per-server
+  // resolution then uses the Phase 1 server defaults (ltr1/global=apicc,
+  // ltr2/str1/str2=icksms) instead of forcing one provider everywhere.
+  // Setting SMS_PROVIDER (e.g. "simulated") explicitly applies it to every
+  // server without a per-server override. See providers/registry.ts.
+  smsProvider: process.env.SMS_PROVIDER || "",
+  smsProviderExplicit: Boolean(process.env.SMS_PROVIDER && process.env.SMS_PROVIDER.trim()),
   smsProviderApiKey: process.env.SMS_PROVIDER_API_KEY || "",
   // icksms.com — regular customer API (NOT the reseller API; that comes later
   // as its own provider). Key is generated on the icksms dashboard API page
@@ -48,10 +54,13 @@ export const config = {
   // price is converted to USD and this percentage is added. Muhammad set
   // 20% on 2026-12-26; changing the env var + restarting changes pricing.
   priceMarkupPercent: envNumber("PRICE_MARKUP_PERCENT", 20, (v) => v >= 0 && v <= 1000),
-  // api.cc amounts are yuan-implied (no currency code in its docs). This is
-  // an approximate CNY -> USD rate (USD per 1 CNY) and must be kept current
-  // by the operator; it is deliberately a setting, not a live FX lookup.
+  // api.cc amounts are yuan-implied (no currency code in its docs). The
+  // CNY -> USD rate (USD per 1 CNY) is fetched live (Frankfurter/ECB, then
+  // open.er-api; ~6h cache, stale-on-error — see services/fx.ts). This env
+  // rate is the final fallback when no live rate has ever been fetched.
   apiccCnyUsdRate: envNumber("APICC_CNY_USD_RATE", 0.14, (v) => v > 0 && v <= 10),
+  // Live FX toggle: on by default; APICC_FX_LIVE=0 forces the env rate only.
+  apiccFxLive: !["0", "false", "no", "off"].includes((process.env.APICC_FX_LIVE || "").trim().toLowerCase()),
   // Wallet receiving addresses — YOUR OWN addresses, set in backend/.env
   // (or Vercel env vars). A method with no address configured is not
   // offered for top-ups at all, so no demo address is ever shown.
@@ -63,10 +72,19 @@ export const config = {
   // and /reject, header X-Admin-Key). Set a long random value in backend/.env;
   // never share it or put it in chat. Until it is set, no top-up can be approved.
   adminApiKey: process.env.ADMIN_API_KEY || "",
-  // Per-server provider overrides. Empty = use SMS_PROVIDER above.
-  // Values: simulated | icksms | apicc.
+  // Per-server provider overrides (Phase 1 servers). Values:
+  // simulated | icksms | apicc. Resolution order per server: the new
+  // SMS_PROVIDER_<SERVER> var, then the legacy var (ltr2<-REAL_SIM,
+  // ltr1<-API, str1/str2<-AREA_CODE, global<-GLOBAL), then an explicitly
+  // set SMS_PROVIDER, then the server default (ltr1/global=apicc,
+  // ltr2/str1/str2=icksms). See providers/registry.ts.
+  providerLtr1: process.env.SMS_PROVIDER_LTR1 || "",
+  providerLtr2: process.env.SMS_PROVIDER_LTR2 || "",
+  providerStr1: process.env.SMS_PROVIDER_STR1 || "",
+  providerStr2: process.env.SMS_PROVIDER_STR2 || "",
+  providerGlobal: process.env.SMS_PROVIDER_GLOBAL || "",
+  // Legacy per-server vars (previous four-server catalog), still honoured.
   providerRealSim: process.env.SMS_PROVIDER_REAL_SIM || "",
   providerApi: process.env.SMS_PROVIDER_API || "",
   providerAreaCode: process.env.SMS_PROVIDER_AREA_CODE || "",
-  providerGlobal: process.env.SMS_PROVIDER_GLOBAL || "",
 };

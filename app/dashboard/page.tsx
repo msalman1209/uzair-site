@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useStore } from "@/lib/store";
 import { useEffect, useState } from "react";
 import { getCatalog, type ApiCatalog } from "@/lib/api";
+import { demoCatalog } from "@/lib/demoCatalog";
 import { fmt } from "@/lib/format";
 import { SERVERS } from "@/lib/servers";
 
@@ -14,14 +15,15 @@ const STAT_ICONS: Record<string, React.ReactNode> = {
 };
 
 export default function Overview() {
-  const { user, balance, activations, transactions, backendMode } = useStore();
+  const { user, balance, activations, transactions, backendMode, demoMode } = useStore();
   const [catalog, setCatalog] = useState<ApiCatalog | null>(null);
   useEffect(() => {
+    if (demoMode) { setCatalog(demoCatalog()); return; }
     if (!backendMode) { setCatalog(null); return; }
     let cancelled = false;
     getCatalog().then((c) => { if (!cancelled) setCatalog(c); }).catch(() => { if (!cancelled) setCatalog(null); });
     return () => { cancelled = true; };
-  }, [backendMode]);
+  }, [backendMode, demoMode]);
   const active = activations.filter(a => a.status === "listening" || a.status === "received");
   const received = activations.filter(a => a.status === "received").length;
   const spent = transactions.filter(t => t.type === "purchase").reduce((s, t) => s + Math.abs(t.amount), 0);
@@ -41,7 +43,7 @@ export default function Overview() {
         <Link href="/dashboard/buy" className="btn-primary">+ Buy a number</Link>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {stats.map(c => (
           <div key={c.l} className="card card-hover p-5">
             <div className="flex items-center justify-between">
@@ -120,13 +122,22 @@ export default function Overview() {
       </div>
 
       <div className="card p-5 sm:p-6">
-        <h2 className="section-title">Quick buy — popular servers</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <h2 className="section-title">Quick buy — five servers + All in One</h2>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {SERVERS.map(s => (
-            <Link key={s.id} href="/dashboard/buy" className="group rounded-2xl border border-slate-200 p-4 transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-lift">
+            <Link key={s.id} href={`/dashboard/buy?server=${s.id}`} className="group rounded-2xl border border-slate-200 p-4 transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-lift">
               <p className="font-display font-bold text-slate-900">{s.name}</p>
               <p className="mt-0.5 text-xs text-slate-500">{s.tag}</p>
-              <p className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-indigo-600">{(() => { const offers = catalog?.catalog?.servers?.[s.id]?.offers ?? []; return offers.length ? `From ${fmt(Math.min(...offers.map((o) => o.price)))}` : "View live prices"; })()}
+              <p className="mt-1.5 text-xs font-medium text-slate-400">{(() => {
+                const entry = catalog?.catalog?.servers?.[s.id];
+                const offers = entry?.offers?.length ? entry.offers
+                  : s.id === "all-in-one" ? ["ltr1", "ltr2", "str1", "str2", "global"].flatMap((id) => catalog?.catalog?.servers?.[id]?.offers ?? []) : [];
+                if (!offers.length) return demoMode ? "Demo catalog unavailable" : "Catalog unavailable";
+                const services = entry?.serviceCount ?? new Set(offers.map((o) => o.serviceId)).size;
+                const countries = entry?.countryCount ?? new Set(offers.map((o) => o.countryCode)).size;
+                return `${services.toLocaleString()} services · ${countries.toLocaleString()} countries${demoMode ? " · demo" : ""}`;
+              })()}</p>
+              <p className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-indigo-600">{(() => { const offers = catalog?.catalog?.servers?.[s.id]?.offers?.length ? catalog.catalog.servers[s.id].offers : s.id === "all-in-one" ? ["ltr1", "ltr2", "str1", "str2", "global"].flatMap((id) => catalog?.catalog?.servers?.[id]?.offers ?? []) : []; return offers.length ? `From ${fmt(Math.min(...offers.map((o) => o.price)))}` : "View live prices"; })()}
                 <svg className="h-4 w-4 transition-transform group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
               </p>
             </Link>

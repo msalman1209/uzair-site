@@ -514,8 +514,10 @@ await test("listCatalogOffers: real Chinese categories/apps yield dynamic offers
   expect(waId && waId.providerPrice === 0.03 && waId.countryName === "Indonesia", `waId=${JSON.stringify(waId)}`);
   const waGb = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "GB");
   expect(waGb && waGb.providerPrice === 0.8, `waGb=${JSON.stringify(waGb)}`);
-  const waUs = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
-  expect(waUs && waUs.providerPrice === 2.8 && waUs.providerItemRef === "102", `waUs=${JSON.stringify(waUs)}`);
+  const waUsPhysical = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US" && o.numberType === "physical" && o.cardType === "first-time" && o.providerPrice === 2.8);
+  const waUsVirtual = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US" && o.numberType === "virtual" && o.cardType === "renewal" && o.providerPrice === 2.8);
+  expect(waUsPhysical && waUsPhysical.providerItemRef === "102", `waUsPhysical=${JSON.stringify(waUsPhysical)}`);
+  expect(waUsVirtual && waUsVirtual.operatorLabel === "United States (virtual)", `waUsVirtual=${JSON.stringify(waUsVirtual)}`);
   expect(!offers.some((o) => o.providerPrice === 9999), "support listing must be excluded");
 });
 

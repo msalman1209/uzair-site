@@ -22,7 +22,7 @@ export default function Settings() {
   return (
     <div className="max-w-3xl space-y-6">
       <div>
-        <h1 className="page-title">Settings</h1>
+        <h1 className="page-title">Profile</h1>
         <p className="page-sub">Manage your profile, notifications and password.</p>
       </div>
 
