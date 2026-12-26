@@ -72,23 +72,23 @@ export default function Wallet() {
   const pending = topups.filter((t) => !["approved", "completed", "confirmed", "rejected"].includes((t.status || "").toLowerCase()));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-2">
       <div>
         <h1 className="page-title">Wallet</h1>
         <p className="page-sub">Top up with crypto, spend only on numbers you use. No subscription.</p>
       </div>
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-lift">
-          <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-indigo-600/40 blur-[70px]" />
+        <div className="card relative overflow-hidden p-6 sm:p-7">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-600 to-violet-500" />
           <div className="relative">
             <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-400">Current balance</p>
-              <span className="badge !bg-white/10 !text-emerald-300 !ring-white/10"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-400" /> Active</span>
+              <p className="eyebrow">Current balance</p>
+              <span className="badge-emerald"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" /> Active</span>
             </div>
-            <p className="mt-2 font-display text-4xl font-extrabold tracking-tight">{fmt(balance)}</p>
-            <p className="mt-2 text-sm leading-6 text-slate-400">Deposits are credited after operator verification — not instantly.</p>
-            {demoMode && <p className="mt-3 text-xs leading-5 text-amber-300">Demo mode — fake data, top-ups are simulated.</p>}
-            {!backendMode && !demoMode && <p className="mt-3 text-xs leading-5 text-amber-300">Server unavailable — please try again in a few minutes.</p>}
+            <p className="mt-3 font-display text-4xl font-extrabold tabular-nums tracking-tight text-slate-900">{fmt(balance)}</p>
+            <p className="mt-2 text-sm leading-6 text-slate-500">Deposits are credited after operator verification — not instantly.</p>
+            {demoMode && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">Demo mode — fake data, top-ups are simulated.</p>}
+            {!backendMode && !demoMode && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">Server unavailable — please try again in a few minutes.</p>}
           </div>
         </div>
         <div className="card p-5 sm:p-6 lg:col-span-2">
@@ -100,7 +100,7 @@ export default function Wallet() {
               <p className="text-sm leading-6 text-slate-500">Demo mode — this top-up is simulated and no real payment is involved.</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {AMOUNT_CHIPS.map((v) => (
-                  <button key={v} onClick={() => setAmount(String(v))} className={`rounded-full px-3.5 py-1.5 text-sm font-semibold ${amount === String(v) ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>${v}</button>
+                  <button key={v} onClick={() => setAmount(String(v))} className={`rounded-full border px-4 py-2 text-sm font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${amount === String(v) ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-700"}`}>${v}</button>
                 ))}
               </div>
               <label className="label mt-4">Custom amount (USD)
@@ -111,16 +111,16 @@ export default function Wallet() {
           ) : created ? (
             <div className="mt-4">
               <div className="flex flex-col gap-5 sm:flex-row">
-                <div className="shrink-0">
+                <div className="shrink-0 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-center shadow-sm">
                   <QrCode value={created.address} label={`QR code for ${created.methodLabel} deposit address`} />
-                  <p className="mt-2 text-center text-xs text-slate-400">Scan to pay</p>
+                  <p className="mt-2.5 text-center text-xs font-semibold text-slate-500">Scan to pay</p>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-slate-900">Send exactly {fmt(created.amount)} in {created.asset}</p>
+                  <p className="font-display text-base font-bold text-slate-900">Send exactly <span className="tabular-nums text-indigo-500">{fmt(created.amount)}</span> in {created.asset}</p>
                   <p className="mt-1 text-sm text-slate-500">{created.methodLabel} · network: <strong className="text-slate-900">{created.network}</strong></p>
-                  <div className="mt-3 flex items-center gap-2 rounded-xl bg-slate-950 px-3.5 py-3 font-mono text-xs break-all text-emerald-300">
+                  <div className="mt-3 flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 font-mono text-xs break-all text-slate-700">
                     <span className="min-w-0 flex-1">{created.address}</span>
-                    <button onClick={() => { navigator.clipboard?.writeText(created.address); setCopied(true); setTimeout(() => setCopied(false), 2000); }} className="ml-auto shrink-0 rounded-lg bg-white px-2.5 py-1.5 font-sans text-xs font-semibold text-slate-900">{copied ? "Copied ✓" : "Copy"}</button>
+                    <button onClick={() => { navigator.clipboard?.writeText(created.address); setCopied(true); setTimeout(() => setCopied(false), 2000); }} className="ml-auto shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 font-sans text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700">{copied ? "Copied ✓" : "Copy"}</button>
                   </div>
                   <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">
                     Send only {created.asset} on the {created.network} network to this address. Sending on the wrong network can lose the payment.
@@ -141,7 +141,7 @@ export default function Wallet() {
               <p className="label">Amount (USD)</p>
               <div className="flex flex-wrap gap-2">
                 {AMOUNT_CHIPS.map((v) => (
-                  <button key={v} onClick={() => setAmount(String(v))} className={`rounded-full px-3.5 py-1.5 text-sm font-semibold ${amount === String(v) ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>${v}</button>
+                  <button key={v} onClick={() => setAmount(String(v))} className={`rounded-full border px-4 py-2 text-sm font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${amount === String(v) ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-700"}`}>${v}</button>
                 ))}
               </div>
               <label className="label mt-4">Custom amount
@@ -158,15 +158,15 @@ export default function Wallet() {
               ) : methods.length === 0 ? (
                 <p className="text-sm text-slate-500">Top-ups are not set up yet — please check back later.</p>
               ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2">
                   {methods.map((m) => {
                     const disabled = !m.available;
                     return (
                       <button key={m.id} type="button" disabled={disabled} onClick={() => setMethod(m)}
-                        className={`rounded-2xl border p-3.5 text-left transition ${method?.id === m.id && !disabled ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300"} ${disabled ? "cursor-not-allowed opacity-60" : ""}`}>
+                        className={`rounded-2xl border p-4 text-left shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${method?.id === m.id && !disabled ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"} ${disabled ? "cursor-not-allowed opacity-60" : ""}`}>
                         <span className="flex items-center justify-between gap-2">
                           <span className="text-sm font-bold text-slate-900">{m.label}</span>
-                          {disabled && <span className="badge-slate">{m.id === "CARD" ? "Coming soon" : "Unavailable"}</span>}
+                          {disabled ? <span className="badge-slate">{m.id === "CARD" ? "Coming soon" : "Unavailable"}</span> : method?.id === m.id ? <span className="badge-indigo">Selected</span> : null}
                         </span>
                         <span className="mt-1 block text-xs leading-5 text-slate-500">Min {fmt(m.minAmount)} · {m.eta}{m.network ? ` · ${m.network}` : ""}</span>
                         {disabled && m.unavailableReason && <span className="mt-1 block text-xs leading-5 text-amber-700">{m.unavailableReason}</span>}
@@ -176,7 +176,7 @@ export default function Wallet() {
                   })}
                 </div>
               )}
-              <button onClick={create} disabled={busy || !method} className="btn-primary mt-5 !py-3 disabled:opacity-50">
+              <button onClick={create} disabled={busy || !method} className="btn-primary mt-6 !px-5 !py-3 shadow-md disabled:opacity-50">
                 {busy ? "Creating…" : method ? `Continue with ${method.label}` : "No method available"}
               </button>
             </div>
@@ -188,15 +188,15 @@ export default function Wallet() {
           <div className="border-b border-slate-100 px-5 py-4"><h2 className="section-title">Pending top-ups</h2></div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-left text-sm">
-              <thead><tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
+              <thead><tr className="border-b border-slate-100 bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                 <th className="px-5 py-3 font-semibold">Method</th><th className="px-5 py-3 font-semibold">Amount</th>
                 <th className="px-5 py-3 font-semibold">Status</th><th className="px-5 py-3 font-semibold">Created</th>
               </tr></thead>
               <tbody>
                 {pending.map((t) => (
-                  <tr key={t.id} className="border-b border-slate-50 last:border-0">
-                    <td className="px-5 py-3 font-medium text-slate-900">{t.methodLabel}</td>
-                    <td className="px-5 py-3 font-bold text-slate-900">{fmt(t.amount)}</td>
+                  <tr key={t.id} className="border-b border-slate-50 transition last:border-0 hover:bg-slate-50/60">
+                    <td className="px-5 py-3.5 font-semibold text-slate-900">{t.methodLabel}</td>
+                    <td className="px-5 py-3.5 font-display font-extrabold tabular-nums text-indigo-500">{fmt(t.amount)}</td>
                     <td className="px-5 py-3">{txStatusBadge(t.status)}</td>
                     <td className="px-5 py-3 text-slate-500">{new Date(t.createdAt).toLocaleString()}</td>
                   </tr>
@@ -209,11 +209,11 @@ export default function Wallet() {
       <div className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <h2 className="section-title">Transaction history</h2>
-          <span className="text-xs font-medium text-slate-400">{walletHistory.length} transaction{walletHistory.length === 1 ? "" : "s"}</span>
+          <span className="badge-slate">{walletHistory.length} transaction{walletHistory.length === 1 ? "" : "s"}</span>
         </div>
         {walletHistory.length === 0 ? (
-          <div className="p-8 text-center">
-            <p className="text-sm font-semibold text-slate-900">No transactions yet</p>
+          <div className="p-10 text-center">
+            <p className="font-display text-lg font-bold tracking-tight text-slate-900">No transactions yet</p>
             <p className="mt-1 text-sm text-slate-500">Top up your wallet or buy a number to see history here.</p>
           </div>
         ) : <TxHistoryTable rows={walletHistory} />}

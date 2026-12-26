@@ -23,14 +23,14 @@ export default function Register() {
   };
   return (
     <AuthShell>
-      <Link href="/" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:text-indigo-700">
+      <Link href="/" className="inline-flex items-center gap-1.5 rounded-lg text-sm font-semibold text-indigo-600 transition-colors hover:text-indigo-700">
         <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" /></svg>
         Back to home
       </Link>
-      <h1 className="mt-5 font-display text-3xl font-bold tracking-tight text-slate-900">Create your account</h1>
+      <h1 className="mt-4 font-display text-[1.75rem] font-bold leading-tight tracking-tight text-slate-900">Create your account</h1>
       <p className="mt-2 text-sm leading-6 text-slate-500">Email only — no ID documents, no KYC. Free to start.</p>
       {err && <p className="input-error mt-5">{err}</p>}
-      <form onSubmit={submit} className="mt-6 space-y-4">
+      <form onSubmit={submit} className="mt-7 space-y-5">
         <label className="label">Full name
           <input required value={name} onChange={e => setName(e.target.value)} placeholder="Muhammad" className="input mt-1.5" autoComplete="name" />
         </label>
@@ -43,9 +43,9 @@ export default function Register() {
         <label className="label">Referral code <span className="font-normal text-slate-400">(optional)</span>
           <input value={referral} onChange={e => setReferral(e.target.value.toUpperCase())} placeholder="e.g. MUHAMMAD25" className="input mt-1.5" />
         </label>
-        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Creating account…" : "Create account"}</button>
+        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base">{busy ? "Creating account…" : "Create account"}</button>
       </form>
-      <p className="mt-6 text-center text-sm text-slate-500">Already have an account? <Link href="/login" className="font-semibold text-indigo-600">Log in</Link></p>
+      <p className="mt-6 text-center text-sm text-slate-500">Already have an account? <Link href="/login" className="font-semibold text-indigo-600 transition-colors hover:text-indigo-700">Log in</Link></p>
     </AuthShell>
   );
 }

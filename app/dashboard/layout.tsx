@@ -83,18 +83,18 @@ function GlobalSearch({ mobile = false }: { mobile?: boolean }) {
       <input value={query} onFocus={() => { setOpen(true); load(); }}
         onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
         placeholder="Search services across all servers…" aria-label="Search services across all servers"
-        className="input !py-2 !pl-9" />
-      <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
+        className="input !rounded-full !bg-slate-50 !py-2 !pl-10 !pr-4 shadow-none focus:!bg-white" />
+      <svg className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
       {open && q && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 right-0 top-full z-20 mt-2 max-h-96 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-lift">
+          <div className="dropdown-panel scroll-slim left-0 right-0 max-h-96 overflow-y-auto p-2">
             {loading && <p className="px-3 py-2 text-sm text-slate-500">Loading catalog…</p>}
             {failed && !loading && <p className="px-3 py-2 text-sm text-slate-500">Catalog unavailable right now.</p>}
             {!loading && !failed && results.length === 0 && <p className="px-3 py-2 text-sm text-slate-500">No service matches “{query}”.</p>}
             {results.map((o) => (
               <button key={o.offerId || `${o.serverId}-${o.serviceId}-${o.countryCode}`} onClick={() => go(o)}
-                className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-slate-50">
+                className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-indigo-50">
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold text-slate-900">{o.serviceName}</span>
                   <span className="block truncate text-xs text-slate-400">{o.serverName || serverById(o.serverId).name} · {o.countryName}</span>
@@ -116,14 +116,14 @@ function NotificationsBell() {
   return (
     <div className="relative">
       <button onClick={() => setOpen((v) => !v)} aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
-        className="relative rounded-full border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:border-slate-300 hover:text-slate-900">
+        className="icon-btn">
         <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" /></svg>
-        {unreadCount > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold text-white">{unreadCount > 99 ? "99+" : unreadCount}</span>}
+        {unreadCount > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold text-white ring-2 ring-white">{unreadCount > 99 ? "99+" : unreadCount}</span>}
       </button>
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full z-20 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lift">
+          <div className="dropdown-panel right-0 w-80 max-w-[calc(100vw-2rem)]">
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
               <p className="text-sm font-bold text-slate-900">Notifications</p>
               {unreadCount > 0 && <button onClick={() => void markAllNotificationsRead()} className="text-xs font-semibold text-indigo-600 hover:text-indigo-700">Mark all read</button>}
@@ -135,7 +135,7 @@ function NotificationsBell() {
                 {notifications.map((n) => (
                   <li key={n.id}>
                     <button onClick={() => { void markNotificationRead(n.id); setOpen(false); if (n.href) router.push(n.href); }}
-                      className={`block w-full px-4 py-3 text-left transition hover:bg-slate-50 ${n.read ? "" : "bg-indigo-50/60"}`}>
+                      className={`block w-full px-4 py-3 text-left transition hover:bg-indigo-50 ${n.read ? "" : "bg-indigo-50/60"}`}>
                       <span className="flex items-start gap-2">
                         {!n.read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-indigo-600" />}
                         <span className="min-w-0">
@@ -161,18 +161,18 @@ function UserMenu() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   if (!user) return null;
-  const item = "block w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-50";
+  const item = "block w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-indigo-50 hover:text-indigo-700";
   return (
     <div className="relative">
       <button onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
-        className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1.5 pl-1.5 pr-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50">
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">{user.name.charAt(0).toUpperCase()}</span>
+        className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1.5 pl-1.5 pr-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700">
+        <span className="gradient-primary flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold text-white">{user.name.charAt(0).toUpperCase()}</span>
         <span className="hidden max-w-28 truncate md:block">{user.name}</span>
       </button>
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div role="menu" className="absolute right-0 top-full z-20 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-lift">
+          <div role="menu" className="dropdown-panel right-0 w-64 p-2">
             <div className="border-b border-slate-100 px-3 py-2.5">
               <p className="truncate text-sm font-bold text-slate-900">{user.name}</p>
               <p className="truncate text-xs text-slate-400">{user.email}</p>
@@ -181,7 +181,7 @@ function UserMenu() {
             <Link href="/dashboard/settings" onClick={() => setOpen(false)} className={item}>Profile</Link>
             <Link href="/dashboard/wallet" onClick={() => setOpen(false)} className={item}>Wallet</Link>
             <Link href="/dashboard/api" onClick={() => setOpen(false)} className={item}>API Access</Link>
-            <button onClick={() => { setOpen(false); logout(); router.push("/"); }} className={`${item} text-red-600`}>Log out</button>
+            <button onClick={() => { setOpen(false); logout(); router.push("/"); }} className="block w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-red-600 transition hover:bg-red-50">Log out</button>
           </div>
         </>
       )}
@@ -199,7 +199,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
   useEffect(() => { if (ready && !user) router.replace("/login"); }, [user, ready, router]);
   if (!ready || !user) return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas">
-      <span className="h-10 w-10 animate-spin rounded-full border-[3px] border-slate-200 border-t-indigo-600" />
+      <span className="h-10 w-10 animate-spin rounded-full border-[3px] border-indigo-100 border-t-violet-600" />
       <p className="text-sm font-medium text-slate-500">Loading dashboard…</p>
     </div>
   );
@@ -254,35 +254,36 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
     : "Dashboard";
 
   const renderSidebar = (isCollapsed: boolean) => (
-    <div className="relative flex h-full flex-col overflow-hidden bg-[#0a0f1e] text-slate-300">
-      <div className="pointer-events-none absolute -top-20 right-0 h-48 w-48 rounded-full bg-indigo-600/25 blur-[80px]" />
-      <div className={`relative pb-2 pt-5 ${isCollapsed ? "px-3 [&>a>span:last-child]:hidden" : "px-5"}`}><Logo dark /></div>
+    <div className="relative flex h-full flex-col overflow-hidden border-r border-slate-200/80 bg-white text-slate-600">
+      <div className="pointer-events-none absolute -top-20 right-0 h-48 w-48 rounded-full bg-violet-300/20 blur-[80px]" />
+      <div className={`relative pb-2 pt-6 ${isCollapsed ? "px-3 [&>a>span:last-child]:hidden" : "px-5"}`}><Logo /></div>
       {!isCollapsed && (
-        <div className="relative mx-4 mt-4 rounded-2xl bg-gradient-to-br from-indigo-600 to-indigo-800 p-4 text-white shadow-lg shadow-indigo-950/40">
-          <p className="text-xs font-medium text-indigo-200">Wallet balance</p>
-          <p className="mt-1 font-display text-2xl font-bold tracking-tight">{fmt(balance)}</p>
-          <Link href="/dashboard/wallet" className="mt-3 flex items-center justify-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25">
+        <div className="relative mx-4 mt-5 overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-700 p-4 text-white shadow-glow">
+          <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-white/15 blur-2xl" />
+          <p className="relative text-xs font-semibold uppercase tracking-wider text-indigo-200">Wallet balance</p>
+          <p className="relative mt-1.5 font-display text-[1.7rem] font-bold leading-8 tracking-tight">{fmt(balance)}</p>
+          <Link href="/dashboard/wallet" className="relative mt-3.5 flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-indigo-700 shadow-sm transition hover:-translate-y-px hover:bg-indigo-50">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
             Top up
           </Link>
         </div>
       )}
-      <nav className="scroll-slim relative mt-4 flex-1 overflow-y-auto px-3 pb-2">
+      <nav className="scroll-slim relative mt-6 flex-1 overflow-y-auto px-3 pb-2">
         {sections.map((section) => (
-          <div key={section.title} className="mb-4">
+          <div key={section.title} className="mb-5">
             {!isCollapsed && (
-              <p className="px-3 pb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">{section.title}</p>
+              <p className="px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">{section.title}</p>
             )}
             <div className="space-y-1">
               {section.items.map((n) => {
-                const className = `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${n.active ? "bg-indigo-600 text-white shadow-lg shadow-indigo-950/40" : "text-slate-400 hover:bg-white/5 hover:text-white"}`;
+                const className = `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ${isCollapsed ? "justify-center !px-2" : ""} ${n.active ? "gradient-primary font-semibold text-white shadow-primary" : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"}`;
                 const inner = (
                   <>
-                    <svg className={`h-5 w-5 shrink-0 ${n.active ? "text-white" : "text-slate-500 group-hover:text-slate-300"}`} fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">{ICON_PATHS[n.icon]}</svg>
+                    <svg className={`h-5 w-5 shrink-0 ${n.active ? "text-white" : "text-slate-400 group-hover:text-indigo-600"}`} fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">{ICON_PATHS[n.icon]}</svg>
                     {!isCollapsed && (
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">{n.label}</span>
-                        {n.note && <span className="block truncate text-[11px] font-normal text-slate-500">{n.note}</span>}
+                        {n.note && <span className={`block truncate text-[11px] font-normal ${n.active ? "text-indigo-100" : "text-slate-400"}`}>{n.note}</span>}
                       </span>
                     )}
                     {n.active && !isCollapsed && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-white" />}
@@ -300,25 +301,25 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
           </div>
         ))}
       </nav>
-      <div className="relative border-t border-white/10 p-4">
+      <div className="relative border-t border-slate-200/80 bg-slate-50/60 p-4">
         <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600 font-display text-sm font-bold text-white">{user.name.charAt(0).toUpperCase()}</span>
+          <span className="gradient-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold text-white shadow-sm">{user.name.charAt(0).toUpperCase()}</span>
           {!isCollapsed && (
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-white">{user.name}</p>
-              <p className="truncate text-xs text-slate-500">{user.email}</p>
+              <p className="truncate text-sm font-semibold text-slate-900">{user.name}</p>
+              <p className="truncate text-xs text-slate-400">{user.email}</p>
             </div>
           )}
         </div>
         {!isCollapsed && (demoMode ? (
-          <p className="mt-3 text-[11px] leading-5 text-amber-400">Demo mode — fake data, not real accounts or numbers.</p>
+          <p className="mt-3 text-[11px] leading-5 text-amber-600">Demo mode — fake data, not real accounts or numbers.</p>
         ) : backendMode ? (
-          <p className="mt-3 text-[11px] leading-5 text-slate-500">Live catalog — services, countries, stock and prices refresh from the provider.</p>
+          <p className="mt-3 text-[11px] leading-5 text-slate-400">Live catalog — services, countries, stock and prices refresh from the provider.</p>
         ) : null)}
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="mt-3 hidden w-full items-center justify-center gap-2 rounded-xl bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white lg:flex"
+          className="mt-3 hidden w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-500 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 lg:flex"
           aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
         >
           <svg className={`h-4 w-4 transition-transform ${isCollapsed ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
@@ -331,11 +332,11 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-canvas">
       <aside className={`sticky top-0 hidden h-screen shrink-0 transition-all lg:block ${collapsed ? "w-20" : "w-64"}`}>{renderSidebar(collapsed)}</aside>
-      {open && <div className="fixed inset-0 z-50 lg:hidden"><div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={() => setOpen(false)} /><aside className="absolute left-0 top-0 h-full w-72 shadow-2xl">{renderSidebar(false)}</aside></div>}
+      {open && <div className="fixed inset-0 z-50 lg:hidden"><div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={() => setOpen(false)} /><aside className="absolute left-0 top-0 h-full w-72 max-w-[85vw] shadow-pop">{renderSidebar(false)}</aside></div>}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
-            <button onClick={() => setOpen(true)} className="btn-outline !px-3 !py-2 lg:hidden" aria-label="Open menu">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white/85 px-3 py-3 shadow-[0_1px_12px_-6px_rgba(15,23,42,0.12)] backdrop-blur-xl sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <button onClick={() => setOpen(true)} className="icon-btn !rounded-xl lg:hidden" aria-label="Open menu">
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" /></svg>
             </button>
             <div className="min-w-0">
@@ -344,16 +345,16 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
             </div>
           </div>
           <GlobalSearch />
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <span className="hidden items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm lg:inline-flex">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+            <span className="hidden items-center gap-1.5 rounded-full bg-indigo-50 px-3.5 py-1.5 text-sm font-bold text-indigo-700 ring-1 ring-inset ring-indigo-600/15 lg:inline-flex">
               {fmt(balance)}
             </span>
-            <Link href="/dashboard/wallet" className="btn-primary !px-3.5 !py-2">Deposit</Link>
+            <Link href="/dashboard/wallet" className="btn-primary !px-3 !py-2 sm:!px-3.5">Deposit</Link>
             <NotificationsBell />
             <button onClick={() => setSoundEnabled(!soundEnabled)} aria-pressed={soundEnabled}
               title={soundEnabled ? "Code-received sound on" : "Code-received sound off"}
               aria-label={soundEnabled ? "Turn code-received sound off" : "Turn code-received sound on"}
-              className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:border-slate-300 hover:text-slate-900">
+              className="icon-btn">
               {soundEnabled ? (
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" /></svg>
               ) : (
@@ -363,7 +364,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
             <button onClick={toggleTheme} aria-pressed={theme === "dark"}
               title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:border-slate-300 hover:text-slate-900">
+              className="icon-btn">
               {theme === "dark" ? (
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" /></svg>
               ) : (
@@ -373,16 +374,16 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
             <UserMenu />
           </div>
         </header>
-        <div className="border-b border-slate-200/80 bg-white/85 px-4 py-2 backdrop-blur-xl md:hidden">
+        <div className="border-b border-slate-200/80 bg-white/85 px-4 py-2.5 backdrop-blur-xl md:hidden">
           <GlobalSearch mobile />
         </div>
         {notify && (
-          <div className="fade-up mx-4 mt-4 flex items-center gap-2.5 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-medium text-white shadow-md sm:mx-6 lg:mx-8">
+          <div className="fade-up mx-4 mt-4 flex items-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-3 text-sm font-medium text-white shadow-lift sm:mx-6 lg:mx-8">
             <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
             {notify}
           </div>
         )}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );

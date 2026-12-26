@@ -10,13 +10,13 @@ export default function History() {
   const spent = completed.filter((t) => t.type === "purchase").reduce((s, t) => s + Math.abs(t.amount), 0);
   const toppedUp = completed.filter((t) => t.type === "topup").reduce((s, t) => s + Math.abs(t.amount), 0);
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-2">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="page-title">History</h1>
           <p className="page-sub">Every wallet movement — top-ups, purchases, refunds, referral earnings and transfers.</p>
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm">Balance {fmt(balance)}</span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-4 py-2 text-sm font-bold text-indigo-500 shadow-sm">Balance {fmt(balance)}</span>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         {[
@@ -24,9 +24,10 @@ export default function History() {
           { l: "Total spent on numbers", v: fmt(spent) },
           { l: "Transactions", v: String(walletHistory.length) },
         ].map((c) => (
-          <div key={c.l} className="card card-hover p-5">
-            <p className="text-sm font-medium text-slate-500">{c.l}</p>
-            <p className="mt-2 font-display text-[1.7rem] font-bold leading-8 tracking-tight text-slate-900">{c.v}</p>
+          <div key={c.l} className="card card-hover relative overflow-hidden p-5 sm:p-6">
+            <span className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-600 to-violet-500" />
+            <p className="eyebrow">{c.l}</p>
+            <p className="mt-2.5 font-display text-[1.7rem] font-extrabold tabular-nums leading-8 tracking-tight text-slate-900">{c.v}</p>
           </div>
         ))}
       </div>
@@ -39,7 +40,7 @@ export default function History() {
           </div>
         ) : <TxHistoryTable rows={walletHistory} />}
       </div>
-      <p className="text-xs leading-5 text-slate-400">
+      <p className="text-xs leading-5 text-slate-500">
         Pending top-ups appear here too and are credited after operator verification — see{" "}
         <Link href="/dashboard/wallet" className="font-semibold text-indigo-600 hover:text-indigo-700">Wallet</Link>.
       </p>

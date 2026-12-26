@@ -15,8 +15,8 @@ export default function QrCode({ value, size = 176, label }: { value: string; si
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [value, size]);
-  if (failed) return <p className="text-xs text-slate-500">QR code unavailable — copy the value below instead.</p>;
-  if (!src) return <div aria-hidden className="animate-pulse rounded-xl bg-slate-100" style={{ width: size, height: size }} />;
+  if (failed) return <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20">QR code unavailable — copy the value below instead.</p>;
+  if (!src) return <div aria-hidden className="mx-auto animate-pulse rounded-2xl bg-slate-100 ring-1 ring-slate-200" style={{ width: size, height: size }} />;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={label || "QR code"} width={size} height={size} className="rounded-xl bg-white p-1 ring-1 ring-slate-200" />;
+  return <img src={src} alt={label || "QR code"} width={size} height={size} className="mx-auto rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200" />;
 }

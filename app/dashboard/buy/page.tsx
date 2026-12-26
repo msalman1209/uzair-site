@@ -56,7 +56,7 @@ function Bookmark({ active, onToggle, label }: { active: boolean; onToggle: () =
       aria-label={active ? `Remove ${label} from favourites` : `Bookmark ${label}`}
       aria-pressed={active}
       onClick={(e) => { e.stopPropagation(); onToggle(); }}
-      className={`shrink-0 rounded-lg p-1.5 transition ${active ? "text-amber-500" : "text-slate-300 hover:text-amber-500"}`}
+      className={`shrink-0 rounded-xl p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${active ? "bg-amber-50 text-amber-500 ring-1 ring-inset ring-amber-500/30" : "text-slate-400 hover:bg-amber-50 hover:text-amber-500"}`}
     >
       <svg className="h-5 w-5" fill={active ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" d="M17.593 3.75c.386 0 .768.098 1.107.285l.77.426c.339.187.62.468.806.807l.426.77a2.25 2.25 0 01.285 1.107v10.606a2.25 2.25 0 01-2.25 2.25H6.266a2.25 2.25 0 01-2.25-2.25V6.144a2.25 2.25 0 01.285-1.107l.426-.77c.187-.339.468-.62.807-.806l.77-.426a2.25 2.25 0 011.107-.285h9.182z" transform="translate(-1.5 0) scale(0.92)" />
@@ -72,7 +72,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${active ? "bg-indigo-600 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+      className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 ${active ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-700"}`}
     >
       {children}
     </button>
@@ -86,14 +86,14 @@ function QuantityStepper({ value, onChange, max = 20, label = "Quantity" }: {
   return (
     <div>
       <p className="label">{label} <span className="font-normal text-slate-400">(1–{max})</span></p>
-      <div className="mt-1.5 flex items-center gap-2">
-        <button type="button" aria-label="Decrease quantity" onClick={() => onChange(clamp(value - 1))} className="btn-outline !px-3 !py-2">−</button>
+      <div className="mt-1.5 inline-flex items-center gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1 shadow-sm">
+        <button type="button" aria-label="Decrease quantity" onClick={() => onChange(clamp(value - 1))} className="btn-outline !rounded-xl !px-3.5 !py-2 !text-base">−</button>
         <input
           type="number" min={1} max={max} value={value} aria-label={label}
           onChange={(e) => onChange(clamp(parseInt(e.target.value, 10)))}
-          className="input w-20 text-center"
+          className="input w-16 !border-transparent text-center font-bold tabular-nums shadow-none"
         />
-        <button type="button" aria-label="Increase quantity" onClick={() => onChange(clamp(value + 1))} className="btn-outline !px-3 !py-2">+</button>
+        <button type="button" aria-label="Increase quantity" onClick={() => onChange(clamp(value + 1))} className="btn-outline !rounded-xl !px-3.5 !py-2 !text-base">+</button>
       </div>
     </div>
   );
@@ -146,7 +146,7 @@ function PrefixPicker({ serverId, offer, demoMode, backendMode, selected, onChan
   );
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold text-slate-900">Area codes <span className="font-normal text-slate-400">(optional preference, subject to stock)</span></p>
         {selected.length > 0 && (
@@ -172,11 +172,11 @@ function PrefixPicker({ serverId, offer, demoMode, backendMode, selected, onChan
                   key={`${p.prefix}-${p.areaCode}`}
                   type="button" aria-pressed={active}
                   onClick={() => onChange(active ? selected.filter((c) => c !== p.areaCode) : [...selected, p.areaCode])}
-                  className={`rounded-xl border px-3 py-2 text-left text-xs transition ${active ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300"}`}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:border-indigo-300"}`}
                 >
                   <span className="font-mono font-bold text-slate-900">{p.areaCode}</span>
                   {(p.city || p.state) && <span className="text-slate-500"> | {[p.city, p.state].filter(Boolean).join(" | ")}</span>}
-                  <span className="ml-1.5 font-semibold text-emerald-600">{p.stock !== null ? p.stock.toLocaleString() : "—"}</span>
+                  <span className="ml-1.5 rounded-full bg-emerald-50 px-1.5 py-0.5 font-semibold tabular-nums text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{p.stock !== null ? p.stock.toLocaleString() : "—"}</span>
                 </button>
               );
             })}
@@ -212,30 +212,31 @@ function YourNumbersPanel({ activations, refresh, demoMode }: {
   const statusBadge = (a: Activation) =>
     a.status === "received" ? <span className="badge-emerald">Received</span>
     : a.status === "listening" ? <span className="badge-amber"><span className="live-dot h-1.5 w-1.5 rounded-full bg-amber-500" /> Waiting</span>
+    : a.refunded ? <span className="badge-indigo">Refunded</span>
     : a.status === "cancelled" ? <span className="badge-red">Cancelled</span>
     : <span className="badge-slate">Expired</span>;
 
   return (
     <section className="card overflow-hidden xl:sticky xl:top-24" aria-label="Your numbers">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-5 py-4">
         <div>
-          <h2 className="font-display font-bold tracking-tight text-white">Your Numbers</h2>
-          <p className="mt-0.5 text-xs text-slate-400">
+          <h2 className="section-title">Your Numbers</h2>
+          <p className="mt-0.5 text-xs font-medium text-slate-500">
             {received} received · {waiting} waiting{demoMode ? " · demo data" : ""}
           </p>
         </div>
         <button
           type="button" disabled={refreshing}
           onClick={async () => { setRefreshing(true); try { await refresh(); } finally { setRefreshing(false); } }}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-sm font-semibold text-white transition hover:bg-white/20 disabled:opacity-60"
+          className="btn-outline !px-3 !py-2 disabled:opacity-60"
         >
           <svg className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" /></svg>
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
-      <div className="p-4">
+      <div className="p-4 sm:p-5">
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your numbers…" className="input" aria-label="Search your numbers" />
-        {copied && <p className="mt-3 rounded-xl bg-slate-900 px-3 py-2 text-xs font-medium text-white">Copied: {copied}</p>}
+        {copied && <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/20">Copied: {copied}</p>}
         {activations.length === 0 ? (
           <div className="mt-4 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 p-6 text-center">
             <p className="text-sm font-semibold text-slate-900">No numbers yet</p>
@@ -245,27 +246,27 @@ function YourNumbersPanel({ activations, refresh, demoMode }: {
           <div className="scroll-slim mt-4 max-h-[32rem] overflow-auto">
             <table className="w-full min-w-[520px] text-left text-sm">
               <thead>
-                <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Number</th>
-                  <th className="py-2 pr-3 font-semibold">Code</th>
-                  <th className="py-2 pr-3 font-semibold">Service</th>
-                  <th className="py-2 pr-3 font-semibold">Server</th>
-                  <th className="py-2 pr-3 font-semibold">Status</th>
-                  <th className="py-2 font-semibold">Actions</th>
+                <tr className="border-b border-slate-100 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+                  <th className="px-3 py-2.5 pr-3 font-semibold">Number</th>
+                  <th className="px-3 py-2.5 pr-3 font-semibold">Code</th>
+                  <th className="px-3 py-2.5 pr-3 font-semibold">Service</th>
+                  <th className="px-3 py-2.5 pr-3 font-semibold">Server</th>
+                  <th className="px-3 py-2.5 pr-3 font-semibold">Status</th>
+                  <th className="px-3 py-2.5 font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {shown.map((a) => (
-                  <tr key={a.id} className="border-b border-slate-50 last:border-0">
-                    <td className="py-2.5 pr-3 font-mono text-[13px] font-semibold text-slate-900">{a.number}</td>
-                    <td className="py-2.5 pr-3 font-mono font-bold text-emerald-600">{a.code ?? "—"}</td>
-                    <td className="py-2.5 pr-3 text-slate-700">{a.service}</td>
-                    <td className="py-2.5 pr-3 text-xs text-slate-500">{a.serverName || serverById(a.server).name}</td>
-                    <td className="py-2.5 pr-3">{statusBadge(a)}</td>
-                    <td className="py-2.5">
+                  <tr key={a.id} className="border-b border-slate-50 transition last:border-0 hover:bg-slate-50/60">
+                    <td className="px-3 py-3 pr-3 font-mono text-[13px] font-bold text-slate-900">{a.number}</td>
+                    <td className="px-3 py-3 pr-3 font-mono font-bold tracking-wide text-emerald-600">{a.code ?? "—"}</td>
+                    <td className="px-3 py-3 pr-3 font-medium text-slate-700">{a.service}</td>
+                    <td className="px-3 py-3 pr-3 text-xs text-slate-500">{a.serverName || serverById(a.server).name}</td>
+                    <td className="px-3 py-3 pr-3">{statusBadge(a)}</td>
+                    <td className="px-3 py-3">
                       <div className="flex gap-1.5">
-                        <button type="button" onClick={() => copy(a.number, a.number)} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50">Copy number</button>
-                        {a.code && <button type="button" onClick={() => copy(a.code!, a.code!)} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50">Copy code</button>}
+                        <button type="button" onClick={() => copy(a.number, a.number)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-indigo-300 hover:text-indigo-700">Copy number</button>
+                        {a.code && <button type="button" onClick={() => copy(a.code!, a.code!)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-indigo-300 hover:text-indigo-700">Copy code</button>}
                       </div>
                     </td>
                   </tr>
@@ -714,7 +715,7 @@ function BuyInner() {
     onSelect: (o: ApiCatalogOffer) => void;
     showServerBadge?: boolean;
   }) => (
-    <div className="scroll-slim grid max-h-[28rem] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+    <div className="scroll-slim grid max-h-[28rem] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
       {list.slice(0, RENDER_LIMIT).map((o) => {
         const selected = opts.selectedIds.includes(offerKey(o));
         return (
@@ -723,17 +724,17 @@ function BuyInner() {
             role="button" tabIndex={0} aria-pressed={selected}
             onClick={() => opts.onSelect(o)}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onSelect(o); } }}
-            className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-3 text-left transition-all ${selected ? "border-indigo-600 bg-indigo-50/60 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60"}`}
+            className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
           >
             <span className="flex min-w-0 items-center gap-3">
-              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{o.serviceName.charAt(0)}</span>
+              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{o.serviceName.charAt(0)}</span>
               <span className="min-w-0">
                 <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate font-semibold text-slate-900">{o.serviceName}</span>
+                  <span className="truncate font-bold text-slate-900">{o.serviceName}</span>
                   {opts.showServerBadge && <span className="badge-indigo !px-1.5 !py-0.5 !text-[10px]">{o.serverName || serverById(o.serverId).name}</span>}
                   {o.cardType && <span className="badge-slate !px-1.5 !py-0.5 !text-[10px]">{cardTypeLabel(o.cardType)}</span>}
                 </span>
-                <span className="block truncate text-xs text-slate-400">
+                <span className="mt-0.5 block truncate text-xs font-medium text-slate-500">
                   {flagForCountry(o.countryCode)} {o.countryName}
                   {o.stock !== null ? ` · ${o.stock.toLocaleString()} in stock` : " · stock not reported"}
                   {o.durationLabel ? ` · ${o.durationLabel}` : o.validityLabel ? ` · ${o.validityLabel}` : ""}
@@ -742,7 +743,7 @@ function BuyInner() {
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1">
-              <span className="font-display font-bold text-slate-900">{fmt(o.price)}</span>
+              <span className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(o.price)}</span>
               <Bookmark active={favourites.has(o.serviceId)} onToggle={() => toggleFavourite(o.serviceId)} label={o.serviceName} />
             </span>
           </div>
@@ -752,7 +753,7 @@ function BuyInner() {
   );
 
   const listStatus = (count: number, noun = "service") => (
-    <p className="mt-4 text-xs font-medium text-slate-400">
+    <p className="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">
       {pricesLoading
         ? "Loading live catalog…"
         : `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"} · ${srv.name}${count > RENDER_LIMIT ? ` · showing first ${RENDER_LIMIT}, search to narrow` : ""}`}
@@ -760,7 +761,7 @@ function BuyInner() {
   );
 
   const emptyState = (message: string) => (
-    <div className="rounded-2xl border-2 border-dashed border-slate-200 py-8 text-center">
+    <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
       <p className="text-sm font-semibold text-slate-900">{message}</p>
       <p className="mt-1 text-sm text-slate-500">
         {offline ? "The server is unavailable right now — please try again in a few minutes." : "Try another search, filter or server."}
@@ -780,17 +781,18 @@ function BuyInner() {
   );
 
   const summaryBlock = (
-    <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-      <dl className="space-y-1.5 text-sm">
+    <div className="sticky bottom-4 z-10 mt-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-lift">
+      <p className="eyebrow">Order summary</p>
+      <dl className="mt-3 space-y-2 text-sm">
         {breakdown.map((line, i) => (
           <div key={i} className="flex justify-between gap-3">
             <dt className="text-slate-500">{line.label}</dt>
-            <dd className="font-medium text-slate-700">{i === 0 || isCombo || isMultiple ? fmt(line.amount) : `+${fmt(line.amount)}`}</dd>
+            <dd className="font-semibold tabular-nums text-slate-900">{i === 0 || isCombo || isMultiple ? fmt(line.amount) : `+${fmt(line.amount)}`}</dd>
           </div>
         ))}
-        <div className="flex justify-between gap-3 border-t border-slate-200 pt-2.5">
-          <dt className="font-semibold text-slate-900">Total</dt>
-          <dd className="font-display text-xl font-bold text-slate-900">
+        <div className="flex items-baseline justify-between gap-3 border-t border-slate-200 pt-3">
+          <dt className="font-bold text-slate-900">Total</dt>
+          <dd className="font-display text-2xl font-extrabold tabular-nums text-indigo-500">
             {pricesLoading ? "Loading…" : total > 0 ? fmt(total) : "—"}
           </dd>
         </div>
@@ -817,7 +819,7 @@ function BuyInner() {
           {srv.name} is temporarily unavailable. Please try another server, or check back in a few minutes.
         </p>
       )}
-      <button type="button" onClick={doBuy} disabled={!canBuy} className="btn-primary mt-4 w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">
+      <button type="button" onClick={doBuy} disabled={!canBuy} className="btn-primary mt-4 w-full !py-3.5 !text-base shadow-md disabled:cursor-not-allowed disabled:opacity-50">
         {buying ? "Buying…" : pricesLoading ? "Loading prices…" : serverUnavailable ? "Temporarily unavailable" : total > 0 ? `Buy now — ${fmt(total)}` : "Select a service"}
       </button>
       <p className="mt-3 text-center text-xs leading-5 text-slate-400">
@@ -827,13 +829,13 @@ function BuyInner() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-2">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="page-title">Buy Numbers</h1>
           <p className="page-sub">Five servers plus All in One. Live services, stock and prices — surcharges are shown in the total before you buy.</p>
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm">Balance {fmt(balance)}</span>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-4 py-2 text-sm font-bold text-indigo-500 shadow-sm">Balance {fmt(balance)}</span>
       </div>
 
       {/* Server selector */}
@@ -843,28 +845,28 @@ function BuyInner() {
           return (
             <button
               key={s.id} role="tab" aria-selected={active} onClick={() => selectServer(s.id)}
-              className={`relative rounded-2xl border p-4 text-left transition-all duration-150 ${active ? "border-indigo-600 bg-indigo-50/60 shadow-glow ring-2 ring-indigo-600/20" : "border-slate-200/80 bg-white shadow-card hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-lift"}`}
+              className={`relative rounded-2xl border p-4 text-left shadow-card transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:p-5 ${active ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200/80 bg-white hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-lift"}`}
             >
               <span className="badge-indigo">{s.badge}</span>
-              <p className="mt-2.5 font-display font-bold tracking-tight text-slate-900">{s.name}</p>
+              <p className="mt-2.5 font-display text-base font-bold tracking-tight text-slate-900">{s.name}</p>
               <p className="text-xs leading-5 text-slate-500">{s.tag}</p>
-              <p className="mt-1.5 text-xs font-medium text-slate-400">{serverCardMeta(s.id)}</p>
+              <p className="mt-1.5 text-xs font-semibold text-indigo-500">{serverCardMeta(s.id)}</p>
             </button>
           );
         })}
       </div>
 
-      <div className="flex items-start gap-3 rounded-2xl border border-indigo-200/70 bg-indigo-50/70 px-4 py-3.5">
+      <div className="card flex items-start gap-3 px-5 py-4">
         <svg className="mt-0.5 h-5 w-5 shrink-0 text-indigo-600" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12v-.008z" /></svg>
         <div className="text-sm">
           <p className="font-semibold text-slate-900">{srv.name}: {srv.desc}</p>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">{srv.validity}. No automatic refund — cancellation is subject to provider/server rules, so check the service before buying.</p>
+          <p className="mt-0.5 text-sm leading-6 text-slate-500">{srv.validity}. No automatic refund — cancellation is subject to provider/server rules, so check the service before buying.</p>
         </div>
       </div>
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_430px]">
         {/* Left: buy panel */}
-        <section className="card p-5 sm:p-6" aria-label={`Buy on ${srv.name}`}>
+        <section className="card min-w-0 p-5 sm:p-6" aria-label={`Buy on ${srv.name}`}>
           <div className="flex flex-col gap-3 sm:flex-row">
             <div className="relative min-w-0 flex-1">
               <svg className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
@@ -872,7 +874,7 @@ function BuyInner() {
             </div>
             <button
               type="button" aria-pressed={favOnly} onClick={() => setFavOnly((f) => !f)}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${favOnly ? "border-amber-400 bg-amber-50 text-amber-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-4 py-2.5 text-sm font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${favOnly ? "border-amber-400 bg-amber-50 text-amber-700" : "border-slate-200 bg-white text-slate-600 hover:border-amber-400 hover:text-amber-700"}`}
             >
               <svg className="h-4 w-4" fill={favOnly ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3.75h10.5a.75.75 0 01.75.75v15.75l-6-3.75-6 3.75V4.5a.75.75 0 01.75-.75z" /></svg>
               Fav{favourites.size ? ` (${favourites.size})` : ""}
@@ -882,7 +884,7 @@ function BuyInner() {
           {/* ---------- All in One ---------- */}
           {server === "all-in-one" && (
             <>
-              <div className="mt-5 flex gap-2" role="tablist" aria-label="Order mode">
+              <div className="mt-5 inline-flex flex-wrap gap-1 rounded-full border border-slate-200 bg-slate-100 p-1" role="tablist" aria-label="Order mode">
                 <Chip active={allMode === "single"} onClick={() => setAllMode("single")}>Single</Chip>
                 <Chip active={allMode === "combo"} onClick={() => setAllMode("combo")}>Combo</Chip>
               </div>
@@ -1006,27 +1008,27 @@ function BuyInner() {
                   : <p className="text-sm text-amber-700">Area-code selection is not supported on this server right now.</p>}
               </div>
               {/* Sticky order bar */}
-              <div className="sticky bottom-4 z-10 mt-5 rounded-2xl bg-slate-950 p-4 text-white shadow-2xl">
+              <div className="sticky bottom-4 z-10 mt-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-lift">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate font-display font-bold">{effectiveOffer ? effectiveOffer.serviceName : "Select a service"}</p>
-                    <p className="text-xs text-slate-400">
+                    <p className="truncate font-display text-base font-bold text-slate-900">{effectiveOffer ? effectiveOffer.serviceName : "Select a service"}</p>
+                    <p className="mt-0.5 text-xs font-medium text-slate-500">
                       {validity === "random" ? "Random validity" : ">15 days (+10%)"} · ×{quantity}
                       {areaCodes.length ? ` · area ${areaCodes.join(", ")}` : ""}
                       {breakdown.length > 1 ? ` · ${breakdown.map((l) => `${l.label} ${fmt(l.amount)}`).join(" · ")}` : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="font-display text-xl font-bold">{total > 0 ? fmt(total) : "—"}</span>
-                    <button type="button" onClick={doBuy} disabled={!canBuy} className="btn-primary !py-2.5 disabled:cursor-not-allowed disabled:opacity-50">
+                    <span className="font-display text-2xl font-extrabold tabular-nums text-indigo-500">{total > 0 ? fmt(total) : "—"}</span>
+                    <button type="button" onClick={doBuy} disabled={!canBuy} className="btn-primary !px-5 !py-3 shadow-md disabled:cursor-not-allowed disabled:opacity-50">
                       {buying ? "Buying…" : "Buy now"}
                     </button>
                   </div>
                 </div>
-                {priceChangedMsg && <p className="mt-3 rounded-xl bg-amber-500/15 px-3.5 py-2.5 text-sm font-medium text-amber-200">{priceChangedMsg}</p>}
-                {insufficient && <p className="mt-3 text-sm text-red-300">Insufficient balance ({fmt(balance)}). <Link href="/dashboard/wallet" className="font-semibold underline">Top up</Link></p>}
-                {serverUnavailable && !pricesLoading && <p className="mt-3 text-sm text-amber-200">LTR 1 is temporarily unavailable — please try another server.</p>}
-                <p className="mt-2 text-[11px] text-slate-500">Balance {fmt(balance)} · No automatic refund — cancellation is subject to provider/server rules.</p>
+                {priceChangedMsg && <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20">{priceChangedMsg}</p>}
+                {insufficient && <p className="mt-3 rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700 ring-1 ring-inset ring-red-600/15">Insufficient balance ({fmt(balance)}). <Link href="/dashboard/wallet" className="font-semibold underline">Top up</Link></p>}
+                {serverUnavailable && !pricesLoading && <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800 ring-1 ring-inset ring-amber-600/15">LTR 1 is temporarily unavailable — please try another server.</p>}
+                <p className="mt-2 text-[11px] text-slate-400">Balance {fmt(balance)} · No automatic refund — cancellation is subject to provider/server rules.</p>
               </div>
             </>
           )}
@@ -1046,17 +1048,17 @@ function BuyInner() {
                       key={g.serviceId} role="button" tabIndex={0} aria-pressed={selected}
                       onClick={() => { setGroupServiceId(g.serviceId); setSelectedOfferId(""); }}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setGroupServiceId(g.serviceId); setSelectedOfferId(""); } }}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-3 transition-all ${selected ? "border-indigo-600 bg-indigo-50/60 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60"}`}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
                     >
                       <span className="flex min-w-0 items-center gap-3">
-                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
+                        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
                         <span className="min-w-0">
-                          <span className="block truncate font-semibold text-slate-900">{g.serviceName}</span>
-                          <span className="block text-xs text-slate-400">{available.toLocaleString()} available · {g.offers.length} duration{g.offers.length === 1 ? "" : "s"}</span>
+                          <span className="block truncate font-bold text-slate-900">{g.serviceName}</span>
+                          <span className="mt-0.5 block text-xs font-medium text-slate-500">{available.toLocaleString()} available · {g.offers.length} duration{g.offers.length === 1 ? "" : "s"}</span>
                         </span>
                       </span>
                       <span className="flex shrink-0 items-center gap-1">
-                        <span className="text-sm text-slate-500">from <strong className="font-display text-slate-900">{fmt(from)}</strong></span>
+                        <span className="text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
                         <Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} />
                       </span>
                     </div>
@@ -1075,11 +1077,11 @@ function BuyInner() {
                         <button
                           key={offerKey(o)} type="button" aria-pressed={effectiveOffer ? offerKey(effectiveOffer) === offerKey(o) : false}
                           onClick={() => setSelectedOfferId(offerKey(o))}
-                          className={`rounded-xl border px-3.5 py-2.5 text-left text-sm transition ${effectiveOffer && offerKey(effectiveOffer) === offerKey(o) ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300"}`}
+                          className={`rounded-2xl border px-4 py-3 text-left text-sm shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${effectiveOffer && offerKey(effectiveOffer) === offerKey(o) ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:border-indigo-300"}`}
                         >
                           <span className="font-semibold text-slate-900">{o.durationLabel || o.validityLabel || (o.minDays ? `${o.minDays} days` : "Rental")}</span>
-                          <span className="ml-2 font-display font-bold text-slate-900">{fmt(o.price)}</span>
-                          <span className="block text-xs text-slate-400">
+                          <span className="ml-2 font-display font-extrabold tabular-nums text-indigo-500">{fmt(o.price)}</span>
+                          <span className="mt-0.5 block text-xs font-medium text-slate-500">
                             {o.minDays !== null && o.maxDays !== null ? `${o.minDays}–${o.maxDays} days` : "terms per offer"}
                             {o.stock !== null ? ` · ${o.stock.toLocaleString()} in stock` : ""}
                           </span>
@@ -1138,7 +1140,7 @@ function BuyInner() {
           {/* ---------- STR 2 ---------- */}
           {server === "str2" && (
             <>
-              <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Order type">
+              <div className="mt-5 inline-flex flex-wrap gap-1 rounded-full border border-slate-200 bg-slate-100 p-1" role="tablist" aria-label="Order type">
                 <Chip active={orderType === "single"} onClick={() => setOrderType("single")}>Single</Chip>
                 <Chip active={orderType === "multiple"} onClick={() => setOrderType("multiple")}>Multiple</Chip>
                 <Chip active={orderType === "specific"} onClick={() => setOrderType("specific")}>Specific number</Chip>
@@ -1228,12 +1230,12 @@ function BuyInner() {
                       />
                     </div>
                   </div>
-                  <button type="button" onClick={doCheckSpecific} disabled={checkingSpecific || !specificPhone.trim()} className="btn-dark disabled:cursor-not-allowed disabled:opacity-50">
+                  <button type="button" onClick={doCheckSpecific} disabled={checkingSpecific || !specificPhone.trim()} className="btn-primary disabled:cursor-not-allowed disabled:opacity-50">
                     {checkingSpecific ? "Checking…" : "Check availability"}
                   </button>
                   {specificError && <p className="input-error">{specificError}</p>}
                   {specificResult && (
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 text-sm leading-6">
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 shadow-sm">
                       <p className="font-semibold text-slate-900">Exact number cannot be guaranteed.</p>
                       <p className="mt-1 text-slate-600">{specificResult.message}</p>
                       <dl className="mt-3 space-y-1">
@@ -1276,17 +1278,17 @@ function BuyInner() {
                       key={g.serviceId} role="button" tabIndex={0} aria-pressed={selected}
                       onClick={() => { setGroupServiceId(g.serviceId); setGlobalCountry(""); setOperator(""); }}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setGroupServiceId(g.serviceId); setGlobalCountry(""); setOperator(""); } }}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-3 transition-all ${selected ? "border-indigo-600 bg-indigo-50/60 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60"}`}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
                     >
                       <span className="flex min-w-0 items-center gap-3">
-                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
+                        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
                         <span className="min-w-0">
-                          <span className="block truncate font-semibold text-slate-900">{g.serviceName}</span>
-                          <span className="block text-xs text-slate-400">{countryCount} countr{countryCount === 1 ? "y" : "ies"} available</span>
+                          <span className="block truncate font-bold text-slate-900">{g.serviceName}</span>
+                          <span className="mt-0.5 block text-xs font-medium text-slate-500">{countryCount} countr{countryCount === 1 ? "y" : "ies"} available</span>
                         </span>
                       </span>
                       <span className="flex shrink-0 items-center gap-1">
-                        <span className="text-sm text-slate-500">from <strong className="font-display text-slate-900">{fmt(from)}</strong></span>
+                        <span className="text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
                         <Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} />
                       </span>
                     </div>
@@ -1312,13 +1314,13 @@ function BuyInner() {
                         <button
                           key={c.code} type="button" aria-pressed={selected}
                           onClick={() => { setGlobalCountry(c.code); setOperator(""); }}
-                          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-3 text-left transition-all ${selected ? "border-indigo-600 bg-indigo-50/60 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60"}`}
+                          className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
                         >
                           <span className="min-w-0">
-                            <span className="block truncate font-semibold text-slate-900">{flagForCountry(c.code)} {c.name}</span>
-                            <span className="block text-xs text-slate-400">{dial || c.code} · {stock.toLocaleString()} in stock</span>
+                            <span className="block truncate font-bold text-slate-900">{flagForCountry(c.code)} {c.name}</span>
+                            <span className="mt-0.5 block text-xs font-medium text-slate-500">{dial || c.code} · {stock.toLocaleString()} in stock</span>
                           </span>
-                          <span className="shrink-0 font-display font-bold text-slate-900">{fmt(from)}</span>
+                          <span className="shrink-0 font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</span>
                         </button>
                       );
                     })}

@@ -18,11 +18,11 @@ export default function StatusBanner() {
       <>
         <div
           role="status"
-          className="fixed inset-x-0 bottom-0 z-40 bg-amber-400 px-4 py-2.5 text-center text-sm font-bold text-amber-950 shadow-[0_-4px_24px_rgba(0,0,0,0.18)]"
+          className="fixed inset-x-4 bottom-4 z-40 mx-auto max-w-2xl rounded-2xl bg-gradient-to-r from-amber-400 to-amber-300 px-4 py-3 text-center text-sm font-bold text-amber-950 shadow-pop ring-1 ring-amber-500/30"
         >
           Demo mode — fake data, not real accounts
         </div>
-        <div aria-hidden className="h-11" />
+        <div aria-hidden className="h-20" />
       </>
     );
   }
@@ -33,19 +33,19 @@ export default function StatusBanner() {
     <>
       <div
         role="alert"
-        className="fixed inset-x-0 bottom-0 z-40 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 bg-red-600 px-4 py-3 text-center text-sm font-semibold text-white shadow-[0_-4px_24px_rgba(0,0,0,0.25)]"
+        className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-2xl bg-gradient-to-r from-red-600 to-rose-600 px-5 py-3.5 text-center text-sm font-semibold text-white shadow-pop ring-1 ring-red-700/30"
       >
         <span>{OFFLINE_MESSAGE}</span>
         <button
           type="button"
           onClick={() => void retryBackend()}
           disabled={retrying}
-          className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-red-700 transition hover:bg-red-50 disabled:cursor-wait disabled:opacity-60"
+          className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-red-700 shadow-sm transition hover:-translate-y-px hover:bg-red-50 disabled:cursor-wait disabled:opacity-60"
         >
           {retrying ? "Retrying…" : "Retry"}
         </button>
       </div>
-      <div aria-hidden className="h-24 sm:h-16" />
+      <div aria-hidden className="h-32 sm:h-24" />
     </>
   );
 }

@@ -179,7 +179,7 @@ export default function ProvidersPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-2">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="page-title">Providers</h1>
@@ -205,7 +205,7 @@ export default function ProvidersPage() {
           </p>
         </div>
       ) : !data ? (
-        <form onSubmit={submit} className="card max-w-xl p-5 sm:p-6">
+        <form onSubmit={submit} className="card max-w-xl p-6 sm:p-8">
           <h2 className="section-title">Admin access</h2>
           <p className="mt-1 text-sm leading-6 text-slate-500">
             Enter the <span className="font-mono font-semibold text-slate-700">ADMIN_API_KEY</span> from
@@ -223,7 +223,7 @@ export default function ProvidersPage() {
             />
           </label>
           {error && <p className="input-error mt-4">{error}</p>}
-          <button type="submit" disabled={loading || !sessionChecked} className="btn-primary mt-5 w-full sm:w-auto">
+          <button type="submit" disabled={loading || !sessionChecked} className="btn-primary mt-6 w-full !py-3 shadow-md sm:w-auto sm:!px-6">
             {loading ? "Checking…" : "Unlock providers"}
           </button>
         </form>
@@ -244,7 +244,7 @@ export default function ProvidersPage() {
                     <StatusBadge provider={provider} />
                   </div>
 
-                  <div className="mt-5 space-y-3 text-sm">
+                  <div className="mt-5 space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
                     <div className="flex items-center justify-between gap-4">
                       <span className="text-slate-500">Type</span>
                       <span className={provider.real ? "badge-emerald" : "badge-indigo"}>
@@ -260,7 +260,7 @@ export default function ProvidersPage() {
                     {provider.real && (
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-500">Balance</span>
-                        <span className="font-display font-bold text-slate-900">
+                        <span className="font-display text-lg font-extrabold tabular-nums text-indigo-500">
                           {balance || "—"}
                         </span>
                       </div>
@@ -330,19 +330,19 @@ export default function ProvidersPage() {
                 Admin only — regular users never see the markup or the exchange rate.
               </p>
               <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Markup</p>
-                  <p className="mt-1 font-display text-xl font-bold text-slate-900">{data.pricing.markupPercent}%</p>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="eyebrow">Markup</p>
+                  <p className="mt-1.5 font-display text-2xl font-extrabold tabular-nums text-indigo-500">{data.pricing.markupPercent}%</p>
                 </div>
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">CNY→USD rate in use</p>
-                  <p className="mt-1 font-display text-xl font-bold text-slate-900">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="eyebrow">CNY→USD rate in use</p>
+                  <p className="mt-1.5 font-display text-2xl font-extrabold tabular-nums text-indigo-500">
                     {(data.pricing.apiccFx?.rate ?? data.pricing.apiccCnyUsdRate).toFixed(6)}
                   </p>
                   <p className="text-xs text-slate-400">1 CNY = {(data.pricing.apiccFx?.rate ?? data.pricing.apiccCnyUsdRate).toFixed(6)} USD</p>
                 </div>
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Rate source</p>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="eyebrow">Rate source</p>
                   <p className="mt-1">
                     <span className={data.pricing.apiccFx?.source === "stale" ? "badge-amber" : data.pricing.apiccFx?.source === "env" ? "badge-slate" : "badge-emerald"}>
                       {data.pricing.apiccFx ? (FX_SOURCE_LABELS[data.pricing.apiccFx.source] ?? data.pricing.apiccFx.source) : "Env fallback"}
@@ -352,9 +352,9 @@ export default function ProvidersPage() {
                     Live FX {data.pricing.apiccFx?.liveEnabled ? "on (APICC_FX_LIVE)" : "off — using APICC_CNY_USD_RATE"}
                   </p>
                 </div>
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Last fetched</p>
-                  <p className="mt-1 font-display text-base font-bold text-slate-900">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="eyebrow">Last fetched</p>
+                  <p className="mt-1.5 font-display text-base font-bold text-slate-900">
                     {data.pricing.apiccFx?.fetchedAt ? new Date(data.pricing.apiccFx.fetchedAt).toLocaleString() : "—"}
                   </p>
                   <p className="text-xs text-slate-400">
@@ -375,21 +375,21 @@ export default function ProvidersPage() {
             ) : pending === null ? (
               <p className="px-5 py-6 text-sm text-slate-500">Loading pending top-ups…</p>
             ) : pending.length === 0 ? (
-              <p className="px-5 py-6 text-sm text-slate-500">No pending top-ups — the queue is clear.</p>
+              <div className="p-5 sm:p-6"><p className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm font-medium text-slate-500">No pending top-ups — the queue is clear.</p></div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[720px] text-left text-sm">
-                  <thead><tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
+                  <thead><tr className="border-b border-slate-100 bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                     <th className="px-5 py-3 font-semibold">User</th><th className="px-5 py-3 font-semibold">Method</th>
                     <th className="px-5 py-3 font-semibold">Amount</th><th className="px-5 py-3 font-semibold">Tx reference</th>
                     <th className="px-5 py-3 font-semibold">Created</th><th className="px-5 py-3 font-semibold">Actions</th>
                   </tr></thead>
                   <tbody>
                     {pending.map((t) => (
-                      <tr key={t.id} className="border-b border-slate-50 last:border-0">
-                        <td className="px-5 py-3 font-medium text-slate-900">{t.userEmail}</td>
+                      <tr key={t.id} className="border-b border-slate-50 transition last:border-0 hover:bg-slate-50/60">
+                        <td className="px-5 py-3.5 font-semibold text-slate-900">{t.userEmail}</td>
                         <td className="px-5 py-3 text-slate-600">{t.methodLabel}</td>
-                        <td className="px-5 py-3 font-bold text-slate-900">{fmt(t.amount)}</td>
+                        <td className="px-5 py-3.5 font-display font-extrabold tabular-nums text-indigo-500">{fmt(t.amount)}</td>
                         <td className="max-w-40 truncate px-5 py-3 font-mono text-xs text-slate-500">{t.txRef || "—"}</td>
                         <td className="px-5 py-3 text-slate-500">{new Date(t.createdAt).toLocaleString()}</td>
                         <td className="px-5 py-3">
@@ -412,28 +412,28 @@ export default function ProvidersPage() {
             <div className="mt-5 overflow-x-auto">
               <table className="w-full min-w-[560px] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
-                    <th className="pb-3 pr-4 font-semibold">Server</th>
-                    <th className="pb-3 pr-4 font-semibold">Provider</th>
-                    <th className="pb-3 pr-4 font-semibold">Type</th>
-                    <th className="pb-3 font-semibold">Configured</th>
+                  <tr className="border-b border-slate-100 bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+                    <th className="px-3 py-3 pr-4 font-semibold">Server</th>
+                    <th className="px-3 py-3 pr-4 font-semibold">Provider</th>
+                    <th className="px-3 py-3 pr-4 font-semibold">Type</th>
+                    <th className="px-3 py-3 font-semibold">Configured</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.servers.map((server) => (
-                    <tr key={server.server} className="border-b border-slate-50 last:border-0">
-                      <td className="py-3.5 pr-4 font-semibold text-slate-900">
+                    <tr key={server.server} className="border-b border-slate-50 transition last:border-0 hover:bg-slate-50/60">
+                      <td className="px-3 py-3.5 pr-4 font-semibold text-slate-900">
                         {SERVER_NAMES[server.server] || server.server}
                       </td>
-                      <td className="py-3.5 pr-4 text-slate-600">
+                      <td className="px-3 py-3.5 pr-4 text-slate-600">
                         {PROVIDER_NAMES[server.provider] || server.provider}
                       </td>
-                      <td className="py-3.5 pr-4">
+                      <td className="px-3 py-3.5 pr-4">
                         <span className={server.real ? "badge-emerald" : "badge-indigo"}>
                           {server.real ? "Real" : "Demo"}
                         </span>
                       </td>
-                      <td className="py-3.5">
+                      <td className="px-3 py-3.5">
                         <span className={server.configured ? "badge-emerald" : "badge-slate"}>
                           {server.configured ? "Configured" : "Not configured"}
                         </span>

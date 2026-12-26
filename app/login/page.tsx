@@ -28,14 +28,14 @@ export default function Login() {
   };
   return (
     <AuthShell>
-      <Link href="/" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:text-indigo-700">
+      <Link href="/" className="inline-flex items-center gap-1.5 rounded-lg text-sm font-semibold text-indigo-600 transition-colors hover:text-indigo-700">
         <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" /></svg>
         Back to home
       </Link>
-      <h1 className="mt-5 font-display text-3xl font-bold tracking-tight text-slate-900">Welcome back</h1>
+      <h1 className="mt-4 font-display text-[1.75rem] font-bold leading-tight tracking-tight text-slate-900">Welcome back</h1>
       <p className="mt-2 text-sm leading-6 text-slate-500">Log in to your NEXTPVA dashboard.</p>
       {err && <p className="input-error mt-5">{err}</p>}
-      <form onSubmit={submit} className="mt-6 space-y-4">
+      <form onSubmit={submit} className="mt-7 space-y-5">
         <label className="label">Email
           <input required type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" className="input mt-1.5" autoComplete="email" />
         </label>
@@ -50,10 +50,10 @@ export default function Login() {
         <div className="flex justify-end">
           <Link href="/forgot-password" className="text-sm font-semibold text-indigo-600 hover:text-indigo-700">Forgot your password?</Link>
         </div>
-        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Logging in…" : need2fa ? "Verify & log in" : "Log in"}</button>
+        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base">{busy ? "Logging in…" : need2fa ? "Verify & log in" : "Log in"}</button>
       </form>
-      <p className="mt-6 rounded-xl bg-slate-50 px-4 py-3 text-center text-sm leading-6 text-slate-500 ring-1 ring-inset ring-slate-200/70">
-        {backendMode ? "Log in with the account you created." : demoMode ? "Demo mode: any email + password works — fake data, not real accounts." : "Server unavailable — please try again in a few minutes."} No account yet? <Link href="/register" className="font-semibold text-indigo-600">Create one</Link>.
+      <p className="mt-6 rounded-2xl bg-indigo-50/60 px-4 py-3.5 text-center text-sm leading-6 text-slate-500 ring-1 ring-inset ring-indigo-100">
+        {backendMode ? "Log in with the account you created." : demoMode ? "Demo mode: any email + password works — fake data, not real accounts." : "Server unavailable — please try again in a few minutes."} No account yet? <Link href="/register" className="font-semibold text-indigo-600 transition-colors hover:text-indigo-700">Create one</Link>.
       </p>
     </AuthShell>
   );
