@@ -50,7 +50,8 @@ export interface ApiUser {
   email: string;
   balance: number;
   referralCode: string;
-  notifications: { email?: boolean; sms?: boolean; lowBalance?: boolean };
+  notifications: { email: boolean; sms: boolean; lowBalance: boolean };
+  twoFactorEnabled: boolean;
   createdAt: number;
 }
 
@@ -69,15 +70,42 @@ export interface ApiActivation {
   expiresAt: number;
   apiLink: string;
   refundable: boolean;
+  refunded: boolean;
 }
 
 export interface ApiTx {
   id: string;
-  type: "topup" | "purchase" | "refund" | "referral";
+  type: "topup" | "purchase" | "refund" | "referral" | "transfer" | string;
   amount: number;
   desc: string;
+  detail?: string;
+  status?: string;
   date: number;
 }
+export interface ApiTopup {
+  id: string; amount: number; method: string; methodLabel: string;
+  address: string; status: string; txRef: string | null;
+  createdAt: number | string; confirmedAt: number | string | null;
+}
+export interface ApiWallet {
+  balance: number; transactions: ApiTx[]; topups: ApiTopup[]; history: ApiTx[];
+}
+export interface ApiTopupMethod {
+  id: string; label: string; asset: string; network: string; note: string;
+  minAmount: number; eta: string; address: string; configured: boolean;
+  available: boolean; unavailableReason: string | null;
+}
+export interface ApiPendingTopup {
+  id: string; amount: number; method: string; methodLabel: string;
+  address: string; txRef: string | null; userEmail: string;
+  createdAt: number | string; status: string;
+}
+export interface ApiKeyState { key: string | null; masked: string | null; prefix: string | null; hasKey: boolean; }
+export interface ApiNotification {
+  id: string; type: string; title: string; body: string;
+  href: string | null; read: boolean; createdAt: number | string;
+}
+export interface ApiSiteConfig { bannerText: string; supportTelegramUrl: string | null; }
 
 export interface ApiReferrals {
   code: string;
@@ -85,6 +113,7 @@ export interface ApiReferrals {
   commissionRate: number;
   stats: { invited: number; earned: number };
   invited: { name: string; date: string; earned: number }[];
+  history: { friend: string; purchase: number; earned: number; date: string }[];
 }
 
 async function apiFetch<T>(
@@ -149,20 +178,37 @@ export async function health(timeoutMs = 2500): Promise<boolean> {
 // --- Auth ---
 export const register = (body: { name: string; email: string; password: string; referralCode?: string }) =>
   apiFetch<{ token: string; user: ApiUser }>("/api/auth/register", { method: "POST", body });
-export const login = (body: { email: string; password: string }) =>
+export const login = (body: { email: string; password: string; code?: string }) =>
   apiFetch<{ token: string; user: ApiUser }>("/api/auth/login", { method: "POST", body });
 export const me = () => apiFetch<{ user: ApiUser }>("/api/auth/me");
 export const forgotPassword = (email: string) =>
   apiFetch<{ message: string }>("/api/auth/forgot-password", { method: "POST", body: { email } });
-export const updateMe = (body: { name?: string; email?: string; notifications?: Record<string, boolean> }) =>
+export const updateMe = (body: { name?: string; notifications?: { email: boolean; sms: boolean; lowBalance: boolean } }) =>
   apiFetch<{ user: ApiUser }>("/api/auth/me", { method: "PATCH", body });
 export const changePassword = (body: { currentPassword: string; newPassword: string }) =>
-  apiFetch<{ message: string }>("/api/auth/change-password", { method: "POST", body });
+  apiFetch<{ message: string; token: string }>("/api/auth/change-password", { method: "POST", body });
+export const resetPassword = (body: { token: string; newPassword: string }) =>
+  apiFetch<{ message: string }>("/api/auth/reset-password", { method: "POST", body });
+export const signOutEverywhere = () =>
+  apiFetch<{ message: string }>("/api/auth/sign-out-everywhere", { method: "POST" });
+export const setup2fa = (password: string) =>
+  apiFetch<{ secret: string; otpauthUrl: string }>("/api/auth/2fa/setup", { method: "POST", body: { password } });
+export const verify2fa = (code: string) =>
+  apiFetch<{ message: string; user?: ApiUser }>("/api/auth/2fa/verify", { method: "POST", body: { code } });
+export const disable2fa = (body: { password: string; code: string }) =>
+  apiFetch<{ message: string; user?: ApiUser }>("/api/auth/2fa/disable", { method: "POST", body });
+export const deleteAccount = (body: { password: string; confirm: "DELETE" }) =>
+  apiFetch<{ message: string }>("/api/auth/delete-account", { method: "POST", body });
 
 // --- Wallet ---
-export const getWallet = () => apiFetch<{ balance: number; transactions: ApiTx[] }>("/api/wallet");
-export const getTopupMethods = () =>
-  apiFetch<{ methods: { id: string; label: string; address: string; note: string }[] }>("/api/wallet/methods");
+export const getWallet = () => apiFetch<ApiWallet>("/api/wallet");
+export const getTopupMethods = () => apiFetch<{ methods: ApiTopupMethod[] }>("/api/wallet/methods");
+export const getPendingTopups = (adminKey: string) =>
+  apiFetch<{ pending: ApiPendingTopup[] }>("/api/wallet/topups/pending", { headers: { "X-Admin-Key": adminKey } });
+export const approveTopup = (adminKey: string, id: string) =>
+  apiFetch<{ message?: string; topup?: ApiPendingTopup }>(`/api/wallet/topup/${id}/approve`, { method: "POST", headers: { "X-Admin-Key": adminKey } });
+export const rejectTopup = (adminKey: string, id: string) =>
+  apiFetch<{ message?: string; topup?: ApiPendingTopup }>(`/api/wallet/topup/${id}/reject`, { method: "POST", headers: { "X-Admin-Key": adminKey } });
 export const createTopup = (body: { amount: number; method: string }) =>
   apiFetch<{ id: string; amount: number; method: string; methodLabel: string; address: string; status: string }>(
     "/api/wallet/topup",
@@ -362,11 +408,14 @@ export const cancelNumber = (id: string) =>
   apiFetch<{ activation: ApiActivation; balance: number }>(`/api/numbers/${id}/cancel`, { method: "POST" });
 export const simulateSms = (id: string) =>
   apiFetch<{ activation: ApiActivation }>(`/api/numbers/${id}/simulate-sms`, { method: "POST" });
+export const transferNumber = (body: { activationId?: string; phoneNumber?: string; email: string }) =>
+  apiFetch<{ message: string; activation?: ApiActivation }>("/api/numbers/transfer", { method: "POST", body });
 
 // --- API keys ---
-export const getApiKey = () => apiFetch<{ key: string; masked: string; prefix: string }>("/api/api-keys");
-export const regenerateApiKey = () =>
-  apiFetch<{ key: string; masked: string; prefix: string }>("/api/api-keys/regenerate", { method: "POST" });
+export const getApiKey = () => apiFetch<ApiKeyState>("/api/api-keys");
+export const generateApiKey = () => apiFetch<ApiKeyState>("/api/api-keys/generate", { method: "POST" });
+export const regenerateApiKey = () => apiFetch<ApiKeyState>("/api/api-keys/regenerate", { method: "POST" });
+export const revokeApiKey = () => apiFetch<ApiKeyState>("/api/api-keys/revoke", { method: "POST" });
 
 // --- Providers (admin) ---
 export interface ApiAdminProvider {
@@ -409,3 +458,20 @@ export const getProvidersAdmin = (adminKey: string) =>
 export const getReferrals = () => apiFetch<ApiReferrals>("/api/referrals");
 export const applyReferral = (code: string) =>
   apiFetch<{ ok: boolean; referrer: string }>("/api/referrals/apply", { method: "POST", body: { code } });
+
+// --- Notifications + site config ---
+export const getNotifications = () =>
+  apiFetch<{ notifications: ApiNotification[]; unreadCount: number }>("/api/notifications");
+export const markNotificationRead = (id: string) =>
+  apiFetch<{ message?: string }>(`/api/notifications/${id}/read`, { method: "POST" });
+export const markAllNotificationsRead = () =>
+  apiFetch<{ message?: string }>("/api/notifications/read-all", { method: "POST" });
+export const getSiteConfig = () => apiFetch<ApiSiteConfig>("/api/site-config");
+
+/** Public API base shown in docs: the configured API origin, or the
+ *  current site origin when same-origin. Never a demo domain. */
+export function publicApiBase(): string {
+  if (API_URL) return `${API_URL.replace(/\/$/, "")}/api/v1`;
+  if (typeof window !== "undefined") return `${window.location.origin}/api/v1`;
+  return "/api/v1";
+}

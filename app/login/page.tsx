@@ -8,16 +8,22 @@ import AuthShell from "@/components/AuthShell";
 export default function Login() {
   const { login, setNotify, backendMode, demoMode, offline, ready } = useStore(); const router = useRouter();
   const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState(""); const [need2fa, setNeed2fa] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.includes("@") || password.length < 4) { setErr("Enter a valid email and a password of at least 4 characters."); return; }
     setErr(""); setBusy(true);
     try {
-      await login(email, password);
+      await login(email, password, need2fa ? code.trim() : undefined);
       setNotify("Welcome back! Logged in.");
       router.push("/dashboard");
     } catch (ex) {
-      setErr(ex instanceof ApiError ? ex.message : "Login failed. Please try again.");
+      if (ex instanceof ApiError && ex.code === "two_factor_required") {
+        setNeed2fa(true);
+        setErr("Two-factor authentication is on for this account — enter the 6-digit code from your authenticator app.");
+      } else {
+        setErr(ex instanceof ApiError ? ex.message : "Login failed. Please try again.");
+      }
     } finally { setBusy(false); }
   };
   return (
@@ -36,10 +42,15 @@ export default function Login() {
         <label className="label">Password
           <input required type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" className="input mt-1.5" autoComplete="current-password" />
         </label>
+        {need2fa && (
+          <label className="label">Authenticator code
+            <input required inputMode="numeric" value={code} onChange={e => setCode(e.target.value)} placeholder="123456" className="input mt-1.5" autoComplete="one-time-code" autoFocus />
+          </label>
+        )}
         <div className="flex justify-end">
           <Link href="/forgot-password" className="text-sm font-semibold text-indigo-600 hover:text-indigo-700">Forgot your password?</Link>
         </div>
-        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Logging in…" : "Log in"}</button>
+        <button disabled={busy || offline || !ready} className="btn-primary w-full !py-3 !text-base disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Logging in…" : need2fa ? "Verify & log in" : "Log in"}</button>
       </form>
       <p className="mt-6 rounded-xl bg-slate-50 px-4 py-3 text-center text-sm leading-6 text-slate-500 ring-1 ring-inset ring-slate-200/70">
         {backendMode ? "Log in with the account you created." : demoMode ? "Demo mode: any email + password works — fake data, not real accounts." : "Server unavailable — please try again in a few minutes."} No account yet? <Link href="/register" className="font-semibold text-indigo-600">Create one</Link>.

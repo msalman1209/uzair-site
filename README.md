@@ -128,10 +128,17 @@ A separate Express + TypeScript backend lives in `backend/` — see
   (402 on insufficient balance; 409 `price_changed` when `expectedTotal` no
   longer matches the current quote), simulated SMS codes that auto-arrive ~7s
   after purchase, cancel & refund only where server rules allow (no automatic
-  refund is promised), API keys +
-  public API (`GET /api/v1/numbers`, `GET /api/v1/numbers/:id/sms`,
-  per-number `/a/<token>` links), and 5% referral commission credited when a
-  referred user buys.
+  refund is promised), number transfer between accounts, in-app
+  notifications, API keys (new users start with none — generate/revoke on
+  the API Access page) + public API (`/api/v1/balance`, `/servers`,
+  `/services`, `/orders`, `/numbers`, 60 req/min per key; customer prices
+  only, never provider cost), per-number `/a/<token>` links, TOTP 2FA,
+  sign-out-everywhere, soft account deletion, SMTP password reset (honest
+  503 until SMTP env is set), and 5% referral commission with per-purchase
+  history credited when a referred user buys. Wallet lists all 8 top-up
+  methods (USDT TRC20/BEP20, USDC BEP20, BTC, ETH, LTC, SOL, Card); crypto
+  is available only when its `WALLET_*_ADDRESS` env is set, and Card stays
+  unavailable (not set up yet — no gateway).
 - **Providers section (`/dashboard/providers`)** — admin-only sidebar page
   guarded by `ADMIN_API_KEY` (kept only in browser session storage). It shows
   Simulated, icksms (live USDT balance only when `ICKSMS_API_KEY` is configured)
@@ -192,6 +199,12 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | `PRICE_MARKUP_PERCENT` | Customer markup over live provider cost (default `20`) |
      | `APICC_CNY_USD_RATE` | Fallback CNY→USD rate for api.cc prices (default `0.14`; keep current) |
      | `APICC_FX_LIVE` | Enable live CNY→USD fetching (Frankfurter/ECB → Open ER API → stale last-good → `APICC_CNY_USD_RATE` fallback) |
+     | `WALLET_USDT_TRC20_ADDRESS` (+ `WALLET_USDT_BEP20_ADDRESS`, `WALLET_USDC_BEP20_ADDRESS`, `WALLET_BTC_ADDRESS`, `WALLET_ETH_ADDRESS`, `WALLET_LTC_ADDRESS`, `WALLET_SOL_ADDRESS`) | Your own crypto receiving addresses; a method is available only when its address is set (Card is not set up yet) |
+     | `ADMIN_API_KEY` | Operator key for approving/rejecting top-ups after you verify payment |
+     | `DASHBOARD_BANNER_TEXT` | Dashboard banner text (empty/unset = hidden) |
+     | `SUPPORT_TELEGRAM_URL` | Telegram support link (unset = none shown) |
+     | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Password-reset email; all of host/user/pass/from required, otherwise forgot-password honestly returns 503 |
+     | `TWO_FACTOR_ENCRYPTION_KEY` | Encrypts 2FA secrets at rest; unset = derived from `JWT_SECRET` (set it in production and keep it stable) |
      | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
      | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |
      Do **not** set `NEXT_PUBLIC_API_URL` on Vercel: the frontend defaults to

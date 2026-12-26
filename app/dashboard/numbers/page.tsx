@@ -6,8 +6,45 @@ import { fmt, formatRemaining } from "@/lib/format";
 import { serverById } from "@/lib/servers";
 function copy(text: string, setCopied: (s: string) => void, label: string) { navigator.clipboard?.writeText(text).then(() => setCopied(label)).catch(() => setCopied(label)); }
 export default function Numbers() {
-  const { activations, cancelActivation, simulateSms, setNotify, demoMode } = useStore();
+  const { activations, cancelActivation, simulateSms, setNotify, demoMode, transferNumber } = useStore();
   const [copied, setCopied] = useState(""); const [, tick] = useState(0);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "waiting" | "received" | "expired" | "refunded" | "cancelled">("all");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferId, setTransferId] = useState("");
+  const [transferPhone, setTransferPhone] = useState("");
+  const [transferEmail, setTransferEmail] = useState("");
+  const [transferBusy, setTransferBusy] = useState(false);
+  const FILTERS = [
+    { id: "all", label: "All" }, { id: "waiting", label: "Waiting" },
+    { id: "received", label: "Received" }, { id: "expired", label: "Expired" },
+    { id: "refunded", label: "Refunded" }, { id: "cancelled", label: "Cancelled" },
+  ] as const;
+  const matchesFilter = (a: (typeof activations)[number]) =>
+    filter === "all" ? true
+    : filter === "waiting" ? a.status === "listening"
+    : filter === "received" ? a.status === "received"
+    : filter === "expired" ? a.status === "expired"
+    : filter === "refunded" ? a.refunded
+    : a.status === "cancelled" && !a.refunded;
+  const q = query.trim().toLowerCase();
+  const shown = activations.filter((a) => matchesFilter(a) && (!q ||
+    a.number.toLowerCase().includes(q) || a.service.toLowerCase().includes(q) ||
+    (a.code ?? "").includes(q) || a.serverName.toLowerCase().includes(q) || a.country.toLowerCase().includes(q)));
+  const activeNumbers = activations.filter((a) => a.status === "listening" || a.status === "received");
+  const submitTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferEmail.includes("@")) { setNotify("Enter the recipient's account email."); return; }
+    if (!transferId && !transferPhone.trim()) { setNotify("Select one of your numbers or enter its phone number."); return; }
+    setTransferBusy(true);
+    try {
+      await transferNumber({ activationId: transferId || undefined, phoneNumber: transferPhone.trim() || undefined, email: transferEmail.trim() });
+      setNotify(demoMode ? "Number transferred (demo mode — simulated)." : "Number transferred to the recipient's account.");
+      setTransferOpen(false); setTransferId(""); setTransferPhone(""); setTransferEmail("");
+    } catch (ex) {
+      setNotify(ex instanceof Error ? ex.message : "Transfer failed — please try again.");
+    } finally { setTransferBusy(false); }
+  };
   useEffect(() => { const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, []);
   useEffect(() => { if (copied) { const t = setTimeout(() => setCopied(""), 2000); return () => clearTimeout(t); } }, [copied]);
   const remaining = (a: { expiresAt: number }) => Math.max(0, Math.floor((a.expiresAt - Date.now()) / 1000));
@@ -18,7 +55,19 @@ export default function Numbers() {
           <h1 className="page-title">My Numbers</h1>
           <p className="page-sub">Codes appear here in real time. Numbers partly hidden in shared views.</p>
         </div>
-        <Link href="/dashboard/buy" className="btn-primary">+ Buy a number</Link>
+        <div className="flex gap-2">
+          <button onClick={() => setTransferOpen(true)} className="btn-outline">Transfer number</button>
+          <Link href="/dashboard/buy" className="btn-primary">+ Buy a number</Link>
+        </div>
+      </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search number, service, code…" className="input sm:max-w-xs" aria-label="Search my numbers" />
+        <div className="flex flex-wrap gap-2">
+          {FILTERS.map((f) => (
+            <button key={f.id} onClick={() => setFilter(f.id)} aria-pressed={filter === f.id}
+              className={`rounded-full px-3.5 py-1.5 text-sm font-semibold transition ${filter === f.id ? "bg-indigo-600 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{f.label}</button>
+          ))}
+        </div>
       </div>
 
       {copied && (
@@ -28,6 +77,12 @@ export default function Numbers() {
         </p>
       )}
 
+      {activations.length > 0 && shown.length === 0 && (
+        <div className="card p-8 text-center">
+          <p className="text-sm font-semibold text-slate-900">No numbers match</p>
+          <p className="mt-1 text-sm text-slate-500">Try a different search or filter.</p>
+        </div>
+      )}
       {activations.length === 0 ? (
         <div className="card p-10 text-center sm:p-14">
           <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-600/10">
@@ -40,7 +95,7 @@ export default function Numbers() {
       ) : null}
 
       <div className="grid items-start gap-5 lg:grid-cols-2">
-        {activations.map(a => {
+        {shown.map(a => {
           const secs = remaining(a);
           // Progress over the activation's real window (createdAt →
           // expiresAt): days-long rentals and simulated 20-minute
@@ -49,6 +104,7 @@ export default function Numbers() {
           const pct = Math.min(100, Math.max(0, ((a.expiresAt - Date.now()) / windowMs) * 100));
           const statusBadge = a.status === "received" ? <span className="badge-emerald">✓ Code received</span>
             : a.status === "listening" ? <span className="badge-amber"><span className="live-dot h-1.5 w-1.5 rounded-full bg-amber-500" /> Listening…</span>
+            : a.refunded ? <span className="badge-indigo">Refunded</span>
             : a.status === "cancelled" ? <span className="badge-red">Cancelled</span>
             : <span className="badge-slate">{a.status}</span>;
           return (
@@ -113,6 +169,30 @@ export default function Numbers() {
           </div>);
         })}
       </div>
+      {transferOpen && (
+        <div className="fade-up fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-4 backdrop-blur-sm sm:items-center" onClick={() => setTransferOpen(false)}>
+          <form onSubmit={submitTransfer} className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">Transfer number</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-500">Move one of your active numbers to another account. The recipient must already have an account with that email; the number leaves your account once transferred and this cannot be undone here.{demoMode ? " Demo mode — simulated only." : ""}</p>
+            <label className="label mt-5">Your active number
+              <select value={transferId} onChange={(e) => setTransferId(e.target.value)} className="input mt-1.5">
+                <option value="">Select a number…</option>
+                {activeNumbers.map((a) => <option key={a.id} value={a.id}>{a.number} — {a.service}</option>)}
+              </select>
+            </label>
+            <label className="label mt-4">…or enter the phone number
+              <input value={transferPhone} onChange={(e) => setTransferPhone(e.target.value)} placeholder="+1 …" className="input mt-1.5" />
+            </label>
+            <label className="label mt-4">Recipient email
+              <input type="email" required value={transferEmail} onChange={(e) => setTransferEmail(e.target.value)} placeholder="friend@example.com" className="input mt-1.5" />
+            </label>
+            <div className="mt-6 flex gap-2">
+              <button type="submit" disabled={transferBusy} className="btn-primary flex-1 !py-3 disabled:opacity-50">{transferBusy ? "Transferring…" : "Transfer"}</button>
+              <button type="button" onClick={() => setTransferOpen(false)} className="btn-outline !px-5 !py-3">Cancel</button>
+            </div>
+          </form>
+        </div>
+      )}
       <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-400 ring-1 ring-inset ring-slate-200/70">Cancellation rules: there is no automatic refund on any server. Cancellation and any refund are subject to the provider and server rules for that number; where the backend marks a number refundable, cancelling with no code refunds to your wallet.</p>
     </div>
   );

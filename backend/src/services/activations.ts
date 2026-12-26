@@ -2,6 +2,7 @@ import { Activation, publicActivation, type ActivationRow } from "../db";
 import { randomCode } from "../utils";
 import { providerForServer, resolveProvider } from "../providers/registry";
 import { ProviderError, type NumberProvider } from "../providers/types";
+import { notifyCodeReceived } from "./notifications";
 
 /**
  * Activation lifecycle, refreshed lazily whenever an activation is read
@@ -44,9 +45,15 @@ export function providerForActivation(row: ActivationRow): NumberProvider {
   return providerForServer(row.server);
 }
 
-async function markReceived(row: ActivationRow, code: string): Promise<ActivationRow> {
-  await Activation.updateOne({ id: row.id }, { $set: { status: "received", code } });
-  return { ...row, status: "received", code };
+export async function markReceived(row: ActivationRow, code: string): Promise<ActivationRow> {
+  const updated = await Activation.findOneAndUpdate(
+    { id: row.id, status: "listening" },
+    { $set: { status: "received", code } },
+    { returnDocument: "after" },
+  ).lean();
+  const fresh = updated ? { ...row, status: "received" as const, code } : row;
+  if (updated) await notifyCodeReceived(fresh);
+  return fresh;
 }
 
 async function markStatus(row: ActivationRow, status: "expired" | "cancelled"): Promise<ActivationRow> {

@@ -15,7 +15,17 @@ const STAT_ICONS: Record<string, React.ReactNode> = {
 };
 
 export default function Overview() {
-  const { user, balance, activations, transactions, backendMode, demoMode } = useStore();
+  const { user, balance, activations, transactions, backendMode, demoMode, siteConfig, referralStats } = useStore();
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const bannerText = siteConfig?.bannerText?.trim() || "";
+  useEffect(() => {
+    if (!bannerText) { setBannerDismissed(false); return; }
+    try { setBannerDismissed(localStorage.getItem("uzair-banner-dismissed") === bannerText); } catch { setBannerDismissed(false); }
+  }, [bannerText]);
+  const dismissBanner = () => {
+    setBannerDismissed(true);
+    try { localStorage.setItem("uzair-banner-dismissed", bannerText); } catch { /* ignore */ }
+  };
   const [catalog, setCatalog] = useState<ApiCatalog | null>(null);
   useEffect(() => {
     if (demoMode) { setCatalog(demoCatalog()); return; }
@@ -28,10 +38,10 @@ export default function Overview() {
   const received = activations.filter(a => a.status === "received").length;
   const spent = transactions.filter(t => t.type === "purchase").reduce((s, t) => s + Math.abs(t.amount), 0);
   const stats = [
-    { l: "Wallet balance", v: fmt(balance), s: "Ready to spend", icon: "wallet", tint: "bg-indigo-50 text-indigo-600 ring-indigo-600/10" },
-    { l: "Active numbers", v: String(active.length), s: "Listening for SMS", icon: "phone", tint: "bg-emerald-50 text-emerald-600 ring-emerald-600/10" },
-    { l: "Codes received", v: String(received), s: "All time", icon: "check", tint: "bg-violet-50 text-violet-600 ring-violet-600/10" },
-    { l: "Total spent", v: fmt(spent), s: "On numbers", icon: "receipt", tint: "bg-amber-50 text-amber-600 ring-amber-600/10" },
+    { l: "Wallet balance", v: fmt(balance), s: "Ready to spend", icon: "wallet", tint: "bg-indigo-50 text-indigo-600 ring-indigo-600/10", action: { href: "/dashboard/wallet", label: "Add funds" } },
+    { l: "Active numbers", v: String(active.length), s: `${received} code${received === 1 ? "" : "s"} received`, icon: "phone", tint: "bg-emerald-50 text-emerald-600 ring-emerald-600/10", action: null },
+    { l: "Total spent", v: fmt(spent), s: "On numbers", icon: "receipt", tint: "bg-amber-50 text-amber-600 ring-amber-600/10", action: null },
+    { l: "Referral earnings", v: fmt(referralStats.earned), s: `${referralStats.invited} friend${referralStats.invited === 1 ? "" : "s"} invited · 5% of purchases`, icon: "check", tint: "bg-violet-50 text-violet-600 ring-violet-600/10", action: { href: "/dashboard/referrals", label: "Invite friends" } },
   ];
   return (
     <div className="space-y-6">
@@ -43,7 +53,15 @@ export default function Overview() {
         <Link href="/dashboard/buy" className="btn-primary">+ Buy a number</Link>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {bannerText && !bannerDismissed && (
+        <div className="fade-up flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-3.5 text-sm font-semibold text-white shadow-glow">
+          <span>{bannerText}</span>
+          <button onClick={dismissBanner} aria-label="Dismiss banner" className="shrink-0 rounded-lg p-1.5 transition hover:bg-white/15">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map(c => (
           <div key={c.l} className="card card-hover p-5">
             <div className="flex items-center justify-between">
@@ -54,6 +72,9 @@ export default function Overview() {
             </div>
             <p className="mt-2 font-display text-[1.7rem] font-bold leading-8 tracking-tight text-slate-900">{c.v}</p>
             <p className="mt-1 text-xs text-slate-400">{c.s}</p>
+            {c.action && <Link href={c.action.href} className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:text-indigo-700">{c.action.label}
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
+            </Link>}
           </div>
         ))}
       </div>
@@ -61,7 +82,7 @@ export default function Overview() {
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="card p-5 sm:p-6">
           <div className="flex items-center justify-between">
-            <h2 className="section-title">Your numbers</h2>
+            <h2 className="section-title">Recent activity</h2>
             <Link href="/dashboard/numbers" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:text-indigo-700">View all
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
             </Link>
@@ -71,13 +92,13 @@ export default function Overview() {
               <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" /></svg>
               </span>
-              <p className="mt-3 text-sm font-semibold text-slate-900">No numbers yet</p>
-              <p className="mt-1 text-sm text-slate-500">Buy your first number and the code will land here in seconds.</p>
+              <p className="mt-3 text-sm font-semibold text-slate-900">No recent activity yet</p>
+              <p className="mt-1 text-sm text-slate-500">Buy your first number and it will show up here, listening for its code.</p>
               <Link href="/dashboard/buy" className="btn-primary mt-4 !px-4 !py-2">Buy a number</Link>
             </div>
           ) : (
             <div className="mt-4 divide-y divide-slate-100">
-              {activations.slice(0, 3).map(a => (
+              {activations.slice(0, 5).map(a => (
                 <div key={a.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 font-display text-xs font-bold text-indigo-700">{a.service.charAt(0)}</span>

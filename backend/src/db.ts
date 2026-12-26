@@ -21,7 +21,12 @@ export interface UserRow {
   balance: number;
   referral_code: string;
   referred_by: string | null;
-  api_key: string;
+  api_key: string | null;
+  token_version: number;
+  two_factor_enabled: boolean;
+  two_factor_secret_enc: string | null;
+  two_factor_pending_secret_enc: string | null;
+  deleted_at: number | null;
   notifications: { email: boolean; sms: boolean; lowBalance: boolean };
   created_at: number;
 }
@@ -29,7 +34,7 @@ export interface UserRow {
 export interface TxRow {
   id: string;
   user_id: string;
-  type: "topup" | "purchase" | "refund" | "referral";
+  type: "topup" | "purchase" | "refund" | "referral" | "transfer";
   amount: number;
   description: string;
   created_at: number;
@@ -52,6 +57,7 @@ export interface ActivationRow {
   api_link: string;
   api_token: string;
   refundable: number; // 0 | 1
+  refunded: boolean;
   /** Provider that rented this number: "simulated" | "icksms" | ... (see providers/registry.ts). */
   provider: string;
   /** The provider's own activation id (for getSms / cancel). Null for simulated. */
@@ -86,6 +92,37 @@ export interface ReferralRow {
   created_at: number;
 }
 
+export interface NotificationRow {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  href: string | null;
+  read: boolean;
+  dedupe_key: string | null;
+  created_at: number;
+}
+
+export interface ReferralEarningRow {
+  id: string;
+  referrer_id: string;
+  referred_user_id: string;
+  purchase_amount: number;
+  earned: number;
+  service: string | null;
+  created_at: number;
+}
+
+export interface PasswordResetRow {
+  id: string;
+  user_id: string;
+  token_hash: string;
+  expires_at: number;
+  used_at: number | null;
+  created_at: number;
+}
+
 const notificationsSchema = new Schema(
   {
     email: { type: Boolean, default: true },
@@ -103,7 +140,18 @@ const userSchema = new Schema<UserRow>({
   balance: { type: Number, required: true, default: 0 },
   referral_code: { type: String, required: true, unique: true },
   referred_by: { type: String, default: null },
-  api_key: { type: String, required: true, unique: true },
+  // Partial unique: many users have no key yet (null), string keys are unique.
+  // (A sparse index would still index explicit nulls and collide.)
+  api_key: {
+    type: String,
+    default: null,
+    index: { unique: true, partialFilterExpression: { api_key: { $type: "string" } } },
+  },
+  token_version: { type: Number, required: true, default: 0 },
+  two_factor_enabled: { type: Boolean, required: true, default: false },
+  two_factor_secret_enc: { type: String, default: null },
+  two_factor_pending_secret_enc: { type: String, default: null },
+  deleted_at: { type: Number, default: null },
   notifications: { type: notificationsSchema, default: () => ({}) },
   created_at: { type: Number, required: true },
 });
@@ -111,7 +159,7 @@ const userSchema = new Schema<UserRow>({
 const txSchema = new Schema<TxRow>({
   id: { type: String, required: true, unique: true },
   user_id: { type: String, required: true, index: true },
-  type: { type: String, required: true, enum: ["topup", "purchase", "refund", "referral"] },
+  type: { type: String, required: true, enum: ["topup", "purchase", "refund", "referral", "transfer"] },
   amount: { type: Number, required: true },
   description: { type: String, required: true },
   created_at: { type: Number, required: true },
@@ -134,6 +182,7 @@ const activationSchema = new Schema<ActivationRow>({
   api_link: { type: String, required: true },
   api_token: { type: String, required: true, unique: true },
   refundable: { type: Number, required: true, default: 1 },
+  refunded: { type: Boolean, required: true, default: false },
   provider: { type: String, required: true, default: "simulated" },
   provider_activation_id: { type: String, default: null },
   provider_price: { type: Number, default: null },
@@ -160,6 +209,42 @@ const referralSchema = new Schema<ReferralRow>({
   created_at: { type: Number, required: true },
 });
 
+const notificationSchema = new Schema<NotificationRow>({
+  id: { type: String, required: true, unique: true },
+  user_id: { type: String, required: true, index: true },
+  type: { type: String, required: true },
+  title: { type: String, required: true },
+  body: { type: String, required: true },
+  href: { type: String, default: null },
+  read: { type: Boolean, required: true, default: false },
+  // Partial unique: dedupes e.g. code-received per activation; nulls repeat.
+  dedupe_key: {
+    type: String,
+    default: null,
+    index: { unique: true, partialFilterExpression: { dedupe_key: { $type: "string" } } },
+  },
+  created_at: { type: Number, required: true },
+});
+
+const referralEarningSchema = new Schema<ReferralEarningRow>({
+  id: { type: String, required: true, unique: true },
+  referrer_id: { type: String, required: true, index: true },
+  referred_user_id: { type: String, required: true, index: true },
+  purchase_amount: { type: Number, required: true },
+  earned: { type: Number, required: true },
+  service: { type: String, default: null },
+  created_at: { type: Number, required: true },
+});
+
+const passwordResetSchema = new Schema<PasswordResetRow>({
+  id: { type: String, required: true, unique: true },
+  user_id: { type: String, required: true, index: true },
+  token_hash: { type: String, required: true, unique: true },
+  expires_at: { type: Number, required: true },
+  used_at: { type: Number, default: null },
+  created_at: { type: Number, required: true },
+});
+
 export const User: Model<UserRow> = mongoose.models.User || mongoose.model<UserRow>("User", userSchema);
 export const Transaction: Model<TxRow> = mongoose.models.Transaction || mongoose.model<TxRow>("Transaction", txSchema);
 export const Activation: Model<ActivationRow> =
@@ -167,6 +252,12 @@ export const Activation: Model<ActivationRow> =
 export const TopUp: Model<TopupRow> = mongoose.models.TopUp || mongoose.model<TopupRow>("TopUp", topupSchema);
 export const Referral: Model<ReferralRow> =
   mongoose.models.Referral || mongoose.model<ReferralRow>("Referral", referralSchema);
+export const Notification: Model<NotificationRow> =
+  mongoose.models.Notification || mongoose.model<NotificationRow>("Notification", notificationSchema);
+export const ReferralEarning: Model<ReferralEarningRow> =
+  mongoose.models.ReferralEarning || mongoose.model<ReferralEarningRow>("ReferralEarning", referralEarningSchema);
+export const PasswordReset: Model<PasswordResetRow> =
+  mongoose.models.PasswordReset || mongoose.model<PasswordResetRow>("PasswordReset", passwordResetSchema);
 
 /** Strip Mongoose internals (_id, __v) from a lean document. */
 export function cleanRow<T extends object>(doc: (T & { _id?: unknown; __v?: unknown }) | null): T | undefined {
@@ -187,7 +278,7 @@ export async function connectDb(uri: string = config.mongodbUri): Promise<void> 
     connectPromise = (async () => {
       await mongoose.connect(uri);
       // Build the unique indexes (email, referral_code, api_key, api_token, ...).
-      await Promise.all([User.syncIndexes(), Transaction.syncIndexes(), Activation.syncIndexes(), TopUp.syncIndexes(), Referral.syncIndexes()]);
+      await Promise.all([User.syncIndexes(), Transaction.syncIndexes(), Activation.syncIndexes(), TopUp.syncIndexes(), Referral.syncIndexes(), Notification.syncIndexes(), ReferralEarning.syncIndexes(), PasswordReset.syncIndexes()]);
     })().catch((e) => {
       connectPromise = null; // let a later call retry
       throw e;
@@ -215,7 +306,10 @@ export async function getUserByEmail(email: string): Promise<UserRow | undefined
 }
 
 export async function getUserByApiKey(key: string): Promise<UserRow | undefined> {
-  return cleanRow<UserRow>(await User.findOne({ api_key: key }).lean());
+  if (!key) return undefined;
+  const user = cleanRow<UserRow>(await User.findOne({ api_key: key }).lean());
+  if (!user || user.deleted_at) return undefined;
+  return user;
 }
 
 export async function getUserByReferralCode(code: string): Promise<UserRow | undefined> {
@@ -236,6 +330,7 @@ export function publicUser(u: UserRow) {
     balance: u.balance,
     referralCode: u.referral_code,
     notifications: u.notifications || { email: true, sms: true, lowBalance: false },
+    twoFactorEnabled: Boolean(u.two_factor_enabled),
     createdAt: u.created_at,
   };
 }
@@ -256,6 +351,7 @@ export function publicActivation(a: ActivationRow) {
     expiresAt: a.expires_at,
     apiLink: a.api_link,
     refundable: a.refundable === 1,
+    refunded: Boolean(a.refunded),
   };
 }
 

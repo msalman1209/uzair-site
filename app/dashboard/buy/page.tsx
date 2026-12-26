@@ -347,6 +347,21 @@ function BuyInner() {
     setSpecificResult(null); setSpecificError(""); setAreaPreference(""); setPriceChangedMsg("");
   }, [server]);
 
+  // Global-search preselection: ?service=&offer=&country=&q= land here
+  // with that service/offer chosen (declared after the per-server reset
+  // so it wins on navigation).
+  useEffect(() => {
+    const service = searchParams.get("service");
+    const offer = searchParams.get("offer");
+    const country = searchParams.get("country");
+    const q = searchParams.get("q");
+    if (!service && !offer && !country && !q) return;
+    if (q) setQuery(q);
+    if (service) { setGroupServiceId(service); setSpecificServiceId(service); }
+    if (country) setGlobalCountry(country);
+    if (offer) setSelectedOfferId(offer);
+  }, [searchParams]);
+
   const refreshCatalog = useCallback(async () => {
     if (demoMode) { setCatalog(demoCatalog()); setCatalogFailed(false); return; }
     if (!backendMode) { setCatalog(null); setCatalogFailed(false); return; }

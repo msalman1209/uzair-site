@@ -3,17 +3,19 @@ import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import * as api from "@/lib/api";
 import { fmt } from "@/lib/format";
+import QrCode from "@/components/QrCode";
+import TxHistoryTable, { txStatusBadge } from "@/components/TxHistoryTable";
 
-interface MethodInfo { id: string; label: string; address: string; note: string; }
+const AMOUNT_CHIPS = [5, 10, 25, 50, 100];
 
 export default function Wallet() {
-  const { balance, topUp, transactions, setNotify, backendMode, demoMode } = useStore();
-  const [show, setShow] = useState(false);
-  const [methods, setMethods] = useState<MethodInfo[]>([]);
+  const { balance, topUp, walletHistory, topups, setNotify, backendMode, demoMode, refresh } = useStore();
+  const [methods, setMethods] = useState<api.ApiTopupMethod[]>([]);
   const [methodsLoaded, setMethodsLoaded] = useState(false);
-  const [method, setMethod] = useState<MethodInfo | null>(null);
+  const [methodsError, setMethodsError] = useState("");
+  const [method, setMethod] = useState<api.ApiTopupMethod | null>(null);
   const [amount, setAmount] = useState("10");
-  const [topup, setTopup] = useState<{ id: string; address: string; methodLabel: string } | null>(null);
+  const [created, setCreated] = useState<{ id: string; address: string; methodLabel: string; asset: string; network: string; amount: number } | null>(null);
   const [txRef, setTxRef] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -22,44 +24,52 @@ export default function Wallet() {
     if (!backendMode) { setMethodsLoaded(true); return; }
     let cancelled = false;
     api.getTopupMethods()
-      .then((r) => { if (!cancelled) { setMethods(r.methods); setMethod(r.methods[0] || null); setMethodsLoaded(true); } })
-      .catch(() => { if (!cancelled) setMethodsLoaded(true); });
+      .then((r) => {
+        if (cancelled) return;
+        setMethods(r.methods);
+        setMethod(r.methods.find((m) => m.available) || null);
+        setMethodsLoaded(true);
+      })
+      .catch((e) => { if (!cancelled) { setMethodsError(e instanceof Error ? e.message : "Could not load top-up methods."); setMethodsLoaded(true); } });
     return () => { cancelled = true; };
-  }, [backendMode, show]);
+  }, [backendMode]);
 
-  const close = () => { setShow(false); setTopup(null); setTxRef(""); };
+  const value = parseFloat(amount);
+  const minAmount = method?.minAmount ?? 1;
 
-  const getAddress = async () => {
-    const v = parseFloat(amount);
-    if (!v || v < 1) { setNotify("Enter an amount of at least $1.00."); return; }
-    if (!method) { setNotify("No top-up method is set up yet."); return; }
+  const create = async () => {
+    if (!method) { setNotify("Choose an available top-up method."); return; }
+    if (!value || value < minAmount) { setNotify(`Enter an amount of at least ${fmt(minAmount)} for ${method.label}.`); return; }
     setBusy(true);
     try {
-      const t = await api.createTopup({ amount: v, method: method.id });
-      setTopup({ id: t.id, address: t.address, methodLabel: t.methodLabel });
+      const t = await api.createTopup({ amount: value, method: method.id });
+      setCreated({ id: t.id, address: t.address, methodLabel: t.methodLabel, asset: method.asset, network: method.network, amount: value });
+      await refresh();
     } catch (e) {
       setNotify(e instanceof Error ? e.message : "Could not create the top-up — please try again.");
     } finally { setBusy(false); }
   };
 
   const submitPaid = async () => {
-    if (!topup) return;
+    if (!created) return;
     setBusy(true);
     try {
-      await api.submitTopup(topup.id, txRef.trim());
+      await api.submitTopup(created.id, txRef.trim());
       setNotify("Submitted for verification — your balance will be credited after the payment is checked.");
-      close();
+      setCreated(null); setTxRef("");
+      await refresh();
     } catch (e) {
       setNotify(e instanceof Error ? e.message : "Submit failed — please try again.");
     } finally { setBusy(false); }
   };
 
   const demoTopUp = async () => {
-    const v = parseFloat(amount);
-    if (!v || v < 1) { setNotify("Enter an amount of at least $1.00."); return; }
-    try { await topUp(v, method?.id || "USDT (TRC20)"); setNotify(`${fmt(v)} credited (demo mode — fake data).`); close(); }
+    if (!value || value < 1) { setNotify("Enter an amount of at least $1.00."); return; }
+    try { await topUp(value, "Demo"); setNotify(`${fmt(value)} credited (demo mode — simulated, fake data).`); }
     catch { setNotify("Top-up failed — please try again."); }
   };
+
+  const pending = topups.filter((t) => !["approved", "completed", "confirmed", "rejected"].includes((t.status || "").toLowerCase()));
 
   return (
     <div className="space-y-6">
@@ -67,160 +77,147 @@ export default function Wallet() {
         <h1 className="page-title">Wallet</h1>
         <p className="page-sub">Top up with crypto, spend only on numbers you use. No subscription.</p>
       </div>
-
       <div className="grid items-start gap-5 lg:grid-cols-3">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-lift lg:col-span-1">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-lift">
           <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-indigo-600/40 blur-[70px]" />
-          <div className="pointer-events-none absolute -bottom-12 -left-6 h-32 w-32 rounded-full bg-violet-600/25 blur-[60px]" />
           <div className="relative">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium text-slate-400">Current balance</p>
               <span className="badge !bg-white/10 !text-emerald-300 !ring-white/10"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-400" /> Active</span>
             </div>
-            <p className="mt-2 font-display text-4xl font-extrabold tracking-tight sm:text-[2.6rem]">{fmt(balance)}</p>
-            <p className="mt-2 text-sm leading-6 text-slate-400">Prices are final — fees are shown before you confirm, never added after.</p>
-            <button onClick={() => setShow(true)} className="btn-primary mt-6 w-full !py-3">+ Top up wallet</button>
-            <p className="mt-3 text-center text-xs text-slate-500">USDT · BTC · ETH accepted</p>
-            {backendMode && methodsLoaded && methods.length === 0 && (
-              <p className="mt-3 text-center text-xs leading-5 text-amber-300">Top-ups are not set up yet — the operator is adding the wallet address.</p>
-            )}
-            {demoMode && (
-              <p className="mt-3 text-center text-xs leading-5 text-slate-400">Demo mode — fake data, top-ups are simulated.</p>
-            )}
-            {!backendMode && !demoMode && (
-              <p className="mt-3 text-center text-xs leading-5 text-amber-300">Server unavailable — please try again in a few minutes.</p>
-            )}
+            <p className="mt-2 font-display text-4xl font-extrabold tracking-tight">{fmt(balance)}</p>
+            <p className="mt-2 text-sm leading-6 text-slate-400">Deposits are credited after operator verification — not instantly.</p>
+            {demoMode && <p className="mt-3 text-xs leading-5 text-amber-300">Demo mode — fake data, top-ups are simulated.</p>}
+            {!backendMode && !demoMode && <p className="mt-3 text-xs leading-5 text-amber-300">Server unavailable — please try again in a few minutes.</p>}
           </div>
         </div>
-
         <div className="card p-5 sm:p-6 lg:col-span-2">
-          <div className="flex items-center justify-between">
-            <h2 className="section-title">Transaction history</h2>
-            <span className="text-xs font-medium text-slate-400">{transactions.length} transaction{transactions.length === 1 ? "" : "s"}</span>
-          </div>
-          {transactions.length === 0 ? (
-            <div className="mt-5 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 p-8 text-center">
-              <p className="text-sm font-semibold text-slate-900">No transactions yet</p>
-              <p className="mt-1 text-sm text-slate-500">Top up your wallet or buy a number to see history here.</p>
+          <h2 className="section-title">Add funds</h2>
+          {!backendMode && !demoMode ? (
+            <p className="mt-3 text-sm leading-6 text-slate-500">Server unavailable — top-ups cannot be made right now.</p>
+          ) : demoMode ? (
+            <div className="mt-4">
+              <p className="text-sm leading-6 text-slate-500">Demo mode — this top-up is simulated and no real payment is involved.</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {AMOUNT_CHIPS.map((v) => (
+                  <button key={v} onClick={() => setAmount(String(v))} className={`rounded-full px-3.5 py-1.5 text-sm font-semibold ${amount === String(v) ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>${v}</button>
+                ))}
+              </div>
+              <label className="label mt-4">Custom amount (USD)
+                <input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} className="input mt-1.5" />
+              </label>
+              <button onClick={demoTopUp} className="btn-primary mt-5 !py-3">Demo top-up {fmt(value || 0)} (simulated)</button>
+            </div>
+          ) : created ? (
+            <div className="mt-4">
+              <div className="flex flex-col gap-5 sm:flex-row">
+                <div className="shrink-0">
+                  <QrCode value={created.address} label={`QR code for ${created.methodLabel} deposit address`} />
+                  <p className="mt-2 text-center text-xs text-slate-400">Scan to pay</p>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-slate-900">Send exactly {fmt(created.amount)} in {created.asset}</p>
+                  <p className="mt-1 text-sm text-slate-500">{created.methodLabel} · network: <strong className="text-slate-900">{created.network}</strong></p>
+                  <div className="mt-3 flex items-center gap-2 rounded-xl bg-slate-950 px-3.5 py-3 font-mono text-xs break-all text-emerald-300">
+                    <span className="min-w-0 flex-1">{created.address}</span>
+                    <button onClick={() => { navigator.clipboard?.writeText(created.address); setCopied(true); setTimeout(() => setCopied(false), 2000); }} className="ml-auto shrink-0 rounded-lg bg-white px-2.5 py-1.5 font-sans text-xs font-semibold text-slate-900">{copied ? "Copied ✓" : "Copy"}</button>
+                  </div>
+                  <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">
+                    Send only {created.asset} on the {created.network} network to this address. Sending on the wrong network can lose the payment.
+                  </p>
+                  <label className="label mt-4">Transaction hash / reference (optional)
+                    <input type="text" value={txRef} onChange={(e) => setTxRef(e.target.value)} placeholder="Paste the tx hash so verification is faster" className="input mt-1.5" />
+                  </label>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button onClick={submitPaid} disabled={busy} className="btn-primary !py-3 disabled:opacity-50">{busy ? "Submitting…" : "I have paid"}</button>
+                    <button onClick={() => { setCreated(null); setTxRef(""); }} className="btn-outline !py-3">Back</button>
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-slate-400">Your balance is credited only after the payment is checked by the operator.</p>
+                </div>
+              </div>
             </div>
           ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[28rem] text-sm">
-                <thead>
-                  <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wider text-slate-400">
-                    <th className="pb-2.5 font-semibold">Description</th>
-                    <th className="pb-2.5 font-semibold">Date</th>
-                    <th className="pb-2.5 text-right font-semibold">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {transactions.map(t => (
-                    <tr key={t.id} className="border-b border-slate-50 last:border-0">
-                      <td className="py-3 pr-3">
-                        <span className="flex items-center gap-2.5">
-                          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${t.amount >= 0 ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"}`}>{t.amount >= 0 ? "+" : "−"}</span>
-                          <span className="font-medium text-slate-900">{t.desc}</span>
+            <div className="mt-4">
+              <p className="label">Amount (USD)</p>
+              <div className="flex flex-wrap gap-2">
+                {AMOUNT_CHIPS.map((v) => (
+                  <button key={v} onClick={() => setAmount(String(v))} className={`rounded-full px-3.5 py-1.5 text-sm font-semibold ${amount === String(v) ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>${v}</button>
+                ))}
+              </div>
+              <label className="label mt-4">Custom amount
+                <span className="relative mt-1.5 block max-w-xs">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">$</span>
+                  <input type="number" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="input !pl-8 !font-semibold" />
+                </span>
+              </label>
+              <p className="label mt-5">Payment method</p>
+              {!methodsLoaded ? (
+                <p className="text-sm text-slate-500">Loading methods…</p>
+              ) : methodsError ? (
+                <p className="input-error">{methodsError}</p>
+              ) : methods.length === 0 ? (
+                <p className="text-sm text-slate-500">Top-ups are not set up yet — please check back later.</p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {methods.map((m) => {
+                    const disabled = !m.available;
+                    return (
+                      <button key={m.id} type="button" disabled={disabled} onClick={() => setMethod(m)}
+                        className={`rounded-2xl border p-3.5 text-left transition ${method?.id === m.id && !disabled ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-600/15" : "border-slate-200 bg-white hover:border-slate-300"} ${disabled ? "cursor-not-allowed opacity-60" : ""}`}>
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-slate-900">{m.label}</span>
+                          {disabled && <span className="badge-slate">{m.id === "CARD" ? "Coming soon" : "Unavailable"}</span>}
                         </span>
-                      </td>
-                      <td className="py-3 pr-3 text-slate-500">{new Date(t.date).toLocaleString()}</td>
-                      <td className={`py-3 text-right font-display font-bold ${t.amount >= 0 ? "text-emerald-600" : "text-slate-900"}`}>{t.amount >= 0 ? "+" : ""}{fmt(t.amount)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        <span className="mt-1 block text-xs leading-5 text-slate-500">Min {fmt(m.minAmount)} · {m.eta}{m.network ? ` · ${m.network}` : ""}</span>
+                        {disabled && m.unavailableReason && <span className="mt-1 block text-xs leading-5 text-amber-700">{m.unavailableReason}</span>}
+                        {!disabled && m.note && <span className="mt-1 block text-xs leading-5 text-slate-400">{m.note}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button onClick={create} disabled={busy || !method} className="btn-primary mt-5 !py-3 disabled:opacity-50">
+                {busy ? "Creating…" : method ? `Continue with ${method.label}` : "No method available"}
+              </button>
             </div>
           )}
         </div>
       </div>
-
-      {show && (
-        <div className="fade-up fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-4 backdrop-blur-sm sm:items-center" onClick={close}>
-          <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="flex items-start justify-between bg-slate-950 px-6 py-5 text-white">
-              <div>
-                <h2 className="font-display text-lg font-bold tracking-tight">Top up wallet</h2>
-                <p className="mt-0.5 text-sm text-slate-400">
-                  {topup ? "Send the payment, then submit it for verification." : "Send crypto to the address below, then confirm."}
-                </p>
-              </div>
-              <button onClick={close} className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white" aria-label="Close">
-                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-              </button>
-            </div>
-            <div className="p-6">
-              {!backendMode && !demoMode ? (
-                <>
-                  <p className="text-sm leading-6 text-slate-500">Server unavailable — please try again in a few minutes. Top-ups cannot be made right now.</p>
-                  <div className="mt-6 flex gap-2">
-                    <button onClick={close} className="btn-outline flex-1 !py-3">Close</button>
-                  </div>
-                </>
-              ) : demoMode ? (
-                <>
-                  <p className="text-sm leading-6 text-slate-500">Demo mode — fake data, so this top-up is simulated and no real payment is involved.</p>
-                  <label className="label mt-5">Amount (USD)
-                    <span className="relative mt-1.5 block">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">$</span>
-                      <input type="number" min={1} value={amount} onChange={e => setAmount(e.target.value)} className="input !pl-8 !text-base !font-semibold" />
-                    </span>
-                  </label>
-                  <div className="mt-6 flex gap-2">
-                    <button onClick={demoTopUp} className="btn-primary flex-1 !py-3">Demo top-up {fmt(parseFloat(amount) || 0)}</button>
-                    <button onClick={close} className="btn-outline !px-5 !py-3">Cancel</button>
-                  </div>
-                </>
-              ) : !topup ? (
-                <>
-                  {methods.length === 0 ? (
-                    <p className="text-sm leading-6 text-slate-500">Top-ups are not set up yet — the operator has not added a receiving wallet address. Please check back later.</p>
-                  ) : (
-                    <>
-                      <div className="flex gap-2">
-                        {methods.map(m => (
-                          <button key={m.id} onClick={() => setMethod(m)} className={`flex-1 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all ${method?.id === m.id ? "bg-slate-900 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{m.label.split(" ")[0]}</button>
-                        ))}
-                      </div>
-                      <label className="label mt-5">Amount (USD)
-                        <span className="relative mt-1.5 block">
-                          <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">$</span>
-                          <input type="number" min={1} value={amount} onChange={e => setAmount(e.target.value)} className="input !pl-8 !text-base !font-semibold" />
-                        </span>
-                      </label>
-                      <div className="mt-3 flex gap-2">
-                        {["10", "25", "50", "100"].map(v => (
-                          <button key={v} onClick={() => setAmount(v)} className={`rounded-full px-3.5 py-1.5 text-sm font-semibold transition-all ${amount === v ? "bg-indigo-600 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>${v}</button>
-                        ))}
-                      </div>
-                      {method && <p className="mt-5 text-sm font-semibold text-slate-900">{method.label} <span className="font-normal text-slate-400">— {method.note}</span></p>}
-                    </>
-                  )}
-                  <div className="mt-6 flex gap-2">
-                    <button onClick={getAddress} disabled={busy || methods.length === 0} className="btn-primary flex-1 !py-3 disabled:opacity-50">Get deposit address</button>
-                    <button onClick={close} className="btn-outline !px-5 !py-3">Cancel</button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm font-semibold text-slate-900">{topup.methodLabel}</p>
-                  <div className="mt-2 flex items-center gap-2 rounded-xl bg-slate-950 px-3.5 py-3 font-mono text-xs break-all text-emerald-300">
-                    <span className="min-w-0 flex-1">{topup.address}</span>
-                    <button onClick={() => { navigator.clipboard?.writeText(topup.address); setCopied(true); setTimeout(() => setCopied(false), 2000); }} className="ml-auto shrink-0 rounded-lg bg-white px-2.5 py-1.5 font-sans text-xs font-semibold text-slate-900 transition hover:bg-slate-100">{copied ? "Copied ✓" : "Copy"}</button>
-                  </div>
-                  <p className="mt-2.5 text-xs leading-5 text-slate-400">Send exactly {fmt(parseFloat(amount) || 0)} worth of {topup.methodLabel.split(" ")[0]} to this address.</p>
-                  <label className="label mt-5">Transaction hash / reference (optional)
-                    <input type="text" value={txRef} onChange={e => setTxRef(e.target.value)} placeholder="Paste the tx hash so verification is faster" className="input mt-1.5 !text-sm" />
-                  </label>
-                  <p className="mt-3 text-xs leading-5 text-slate-400">Your balance is credited only after the payment is checked — it will not appear instantly.</p>
-                  <div className="mt-6 flex gap-2">
-                    <button onClick={submitPaid} disabled={busy} className="btn-primary flex-1 !py-3 disabled:opacity-50">I have paid — submit for verification</button>
-                    <button onClick={close} className="btn-outline !px-5 !py-3">Cancel</button>
-                  </div>
-                </>
-              )}
-            </div>
+      {backendMode && pending.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="border-b border-slate-100 px-5 py-4"><h2 className="section-title">Pending top-ups</h2></div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left text-sm">
+              <thead><tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
+                <th className="px-5 py-3 font-semibold">Method</th><th className="px-5 py-3 font-semibold">Amount</th>
+                <th className="px-5 py-3 font-semibold">Status</th><th className="px-5 py-3 font-semibold">Created</th>
+              </tr></thead>
+              <tbody>
+                {pending.map((t) => (
+                  <tr key={t.id} className="border-b border-slate-50 last:border-0">
+                    <td className="px-5 py-3 font-medium text-slate-900">{t.methodLabel}</td>
+                    <td className="px-5 py-3 font-bold text-slate-900">{fmt(t.amount)}</td>
+                    <td className="px-5 py-3">{txStatusBadge(t.status)}</td>
+                    <td className="px-5 py-3 text-slate-500">{new Date(t.createdAt).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <h2 className="section-title">Transaction history</h2>
+          <span className="text-xs font-medium text-slate-400">{walletHistory.length} transaction{walletHistory.length === 1 ? "" : "s"}</span>
+        </div>
+        {walletHistory.length === 0 ? (
+          <div className="p-8 text-center">
+            <p className="text-sm font-semibold text-slate-900">No transactions yet</p>
+            <p className="mt-1 text-sm text-slate-500">Top up your wallet or buy a number to see history here.</p>
+          </div>
+        ) : <TxHistoryTable rows={walletHistory} />}
+      </div>
     </div>
   );
 }

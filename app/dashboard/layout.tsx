@@ -1,11 +1,13 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { fmt } from "@/lib/format";
 import { SERVERS, normalizeServerId, serverById } from "@/lib/servers";
 import Logo from "@/components/Logo";
+import { getCatalog, type ApiCatalogOffer } from "@/lib/api";
+import { demoCatalog } from "@/lib/demoCatalog";
 
 const ICON_PATHS: Record<string, React.ReactNode> = {
   overview: (<path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />),
@@ -27,10 +29,168 @@ interface NavItem {
   active: boolean;
   note?: string;
   placeholder?: boolean;
+  external?: boolean;
+}
+
+/** Global service search across all servers. Catalog loads lazily on
+ *  first focus; results show service + server + real price. */
+function GlobalSearch({ mobile = false }: { mobile?: boolean }) {
+  const { backendMode, demoMode } = useStore();
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [offers, setOffers] = useState<ApiCatalogOffer[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+  const load = () => {
+    if (offers || loading) return;
+    if (demoMode) { setOffers(collectOffers(demoCatalog())); return; }
+    if (!backendMode) { setFailed(true); return; }
+    setLoading(true);
+    getCatalog()
+      .then((c) => setOffers(collectOffers(c)))
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
+  };
+  const collectOffers = (catalog: { catalog?: { servers?: Record<string, { offers?: ApiCatalogOffer[] }> } }) => {
+    const servers = catalog.catalog?.servers ?? {};
+    const seen = new Set<string>(); const out: ApiCatalogOffer[] = [];
+    for (const id of ["ltr1", "ltr2", "str1", "str2", "global"]) {
+      for (const o of servers[id]?.offers ?? []) {
+        const key = o.offerId || `${o.serverId}|${o.serviceId}|${o.countryCode}`;
+        if (!seen.has(key)) { seen.add(key); out.push(o); }
+      }
+    }
+    if (!out.length) for (const o of servers["all-in-one"]?.offers ?? []) out.push(o);
+    return out;
+  };
+  const q = query.trim().toLowerCase();
+  const results = useMemo(() => {
+    if (!q || !offers) return [];
+    return offers
+      .filter((o) => o.serviceName.toLowerCase().includes(q) || o.serviceId.toLowerCase().includes(q))
+      .sort((a, b) => a.price - b.price)
+      .slice(0, 12);
+  }, [offers, q]);
+  const go = (o: ApiCatalogOffer) => {
+    setOpen(false); setQuery("");
+    const params = new URLSearchParams({ server: o.serverId, service: o.serviceId, country: o.countryCode, q: o.serviceName });
+    if (o.offerId) params.set("offer", o.offerId);
+    router.push(`/dashboard/buy?${params.toString()}`);
+  };
+  return (
+    <div className={mobile ? "relative min-w-0 flex-1" : "relative hidden min-w-0 flex-1 max-w-md md:block"}>
+      <input value={query} onFocus={() => { setOpen(true); load(); }}
+        onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+        placeholder="Search services across all servers…" aria-label="Search services across all servers"
+        className="input !py-2 !pl-9" />
+      <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
+      {open && q && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div className="absolute left-0 right-0 top-full z-20 mt-2 max-h-96 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-lift">
+            {loading && <p className="px-3 py-2 text-sm text-slate-500">Loading catalog…</p>}
+            {failed && !loading && <p className="px-3 py-2 text-sm text-slate-500">Catalog unavailable right now.</p>}
+            {!loading && !failed && results.length === 0 && <p className="px-3 py-2 text-sm text-slate-500">No service matches “{query}”.</p>}
+            {results.map((o) => (
+              <button key={o.offerId || `${o.serverId}-${o.serviceId}-${o.countryCode}`} onClick={() => go(o)}
+                className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-slate-50">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold text-slate-900">{o.serviceName}</span>
+                  <span className="block truncate text-xs text-slate-400">{o.serverName || serverById(o.serverId).name} · {o.countryName}</span>
+                </span>
+                <span className="shrink-0 text-sm font-bold text-indigo-600">{fmt(o.price)}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function NotificationsBell() {
+  const { notifications, unreadCount, markNotificationRead, markAllNotificationsRead } = useStore();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button onClick={() => setOpen((v) => !v)} aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
+        className="relative rounded-full border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:border-slate-300 hover:text-slate-900">
+        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" /></svg>
+        {unreadCount > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold text-white">{unreadCount > 99 ? "99+" : unreadCount}</span>}
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 top-full z-20 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lift">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <p className="text-sm font-bold text-slate-900">Notifications</p>
+              {unreadCount > 0 && <button onClick={() => void markAllNotificationsRead()} className="text-xs font-semibold text-indigo-600 hover:text-indigo-700">Mark all read</button>}
+            </div>
+            {notifications.length === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-slate-500">You&apos;re all caught up</p>
+            ) : (
+              <ul className="scroll-slim max-h-96 overflow-y-auto">
+                {notifications.map((n) => (
+                  <li key={n.id}>
+                    <button onClick={() => { void markNotificationRead(n.id); setOpen(false); if (n.href) router.push(n.href); }}
+                      className={`block w-full px-4 py-3 text-left transition hover:bg-slate-50 ${n.read ? "" : "bg-indigo-50/60"}`}>
+                      <span className="flex items-start gap-2">
+                        {!n.read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-indigo-600" />}
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold text-slate-900">{n.title}</span>
+                          {n.body && <span className="mt-0.5 block text-xs leading-5 text-slate-500">{n.body}</span>}
+                          <span className="mt-0.5 block text-[11px] text-slate-400">{new Date(n.createdAt).toLocaleString()}</span>
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function UserMenu() {
+  const { user, balance, logout } = useStore();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  if (!user) return null;
+  const item = "block w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-50";
+  return (
+    <div className="relative">
+      <button onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
+        className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1.5 pl-1.5 pr-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50">
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">{user.name.charAt(0).toUpperCase()}</span>
+        <span className="hidden max-w-28 truncate md:block">{user.name}</span>
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div role="menu" className="absolute right-0 top-full z-20 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-lift">
+            <div className="border-b border-slate-100 px-3 py-2.5">
+              <p className="truncate text-sm font-bold text-slate-900">{user.name}</p>
+              <p className="truncate text-xs text-slate-400">{user.email}</p>
+              <p className="mt-1 text-sm font-bold text-indigo-600">Balance {fmt(balance)}</p>
+            </div>
+            <Link href="/dashboard/settings" onClick={() => setOpen(false)} className={item}>Profile</Link>
+            <Link href="/dashboard/wallet" onClick={() => setOpen(false)} className={item}>Wallet</Link>
+            <Link href="/dashboard/api" onClick={() => setOpen(false)} className={item}>API Access</Link>
+            <button onClick={() => { setOpen(false); logout(); router.push("/"); }} className={`${item} text-red-600`}>Log out</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function LayoutInner({ children }: { children: React.ReactNode }) {
-  const { user, balance, logout, notify, ready, backendMode, demoMode } = useStore();
+  const { user, balance, notify, ready, backendMode, demoMode, siteConfig, soundEnabled, setSoundEnabled, theme, toggleTheme } = useStore();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -67,8 +227,11 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
         { href: "/dashboard/history", label: "History", icon: "history", active: pathname === "/dashboard/history" },
         { href: "/dashboard/api", label: "API Access", icon: "api", active: pathname === "/dashboard/api" },
         { href: "/dashboard/referrals", label: "Refer & Earn", icon: "referrals", active: pathname === "/dashboard/referrals" },
-        // Support is an honest placeholder until the Telegram link exists.
-        { href: "#", label: "Support", icon: "support", active: false, note: "Telegram — coming soon", placeholder: true },
+        // Support: real Telegram link from site-config when configured,
+        // otherwise an honest coming-soon placeholder.
+        siteConfig?.supportTelegramUrl
+          ? { href: siteConfig.supportTelegramUrl, label: "Support", icon: "support", active: false, note: "Telegram", external: true }
+          : { href: "#", label: "Support", icon: "support", active: false, note: "Telegram — coming soon", placeholder: true },
         { href: "/dashboard/settings", label: "Profile", icon: "profile", active: pathname === "/dashboard/settings" },
       ],
     },
@@ -127,6 +290,8 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
                 );
                 return n.placeholder ? (
                   <a key={n.label} href="#" title="Support via Telegram is coming soon — not live yet" onClick={(e) => e.preventDefault()} className={className}>{inner}</a>
+                ) : n.external ? (
+                  <a key={n.label} href={n.href} target="_blank" rel="noreferrer" className={className}>{inner}</a>
                 ) : (
                   <Link key={n.href + n.label} href={n.href} onClick={() => setOpen(false)} title={isCollapsed ? n.label : undefined} className={className}>{inner}</Link>
                 );
@@ -178,18 +343,39 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
               <p className="hidden text-xs text-slate-400 sm:block">Dashboard / {currentLabel}</p>
             </div>
           </div>
+          <GlobalSearch />
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <span className="hidden items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm sm:inline-flex">
-              <svg className="h-3.5 w-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" /></svg>
+            <span className="hidden items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm lg:inline-flex">
               {fmt(balance)}
             </span>
-            <Link href="/dashboard/settings" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1.5 pl-1.5 pr-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">{user.name.charAt(0).toUpperCase()}</span>
-              <span className="hidden max-w-28 truncate md:block">{user.name}</span>
-            </Link>
-            <button onClick={() => { logout(); router.push("/"); }} className="btn-outline !px-3 !py-2">Log out</button>
+            <Link href="/dashboard/wallet" className="btn-primary !px-3.5 !py-2">Deposit</Link>
+            <NotificationsBell />
+            <button onClick={() => setSoundEnabled(!soundEnabled)} aria-pressed={soundEnabled}
+              title={soundEnabled ? "Code-received sound on" : "Code-received sound off"}
+              aria-label={soundEnabled ? "Turn code-received sound off" : "Turn code-received sound on"}
+              className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:border-slate-300 hover:text-slate-900">
+              {soundEnabled ? (
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" /></svg>
+              ) : (
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M17.25 9.75L19.5 12m0 0l2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6.75l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" /></svg>
+              )}
+            </button>
+            <button onClick={toggleTheme} aria-pressed={theme === "dark"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:border-slate-300 hover:text-slate-900">
+              {theme === "dark" ? (
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" /></svg>
+              ) : (
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21.752 15.002A9.72 9.72 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" /></svg>
+              )}
+            </button>
+            <UserMenu />
           </div>
         </header>
+        <div className="border-b border-slate-200/80 bg-white/85 px-4 py-2 backdrop-blur-xl md:hidden">
+          <GlobalSearch mobile />
+        </div>
         {notify && (
           <div className="fade-up mx-4 mt-4 flex items-center gap-2.5 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-medium text-white shadow-md sm:mx-6 lg:mx-8">
             <svg className="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
