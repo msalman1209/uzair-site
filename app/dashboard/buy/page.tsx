@@ -715,46 +715,52 @@ function BuyInner() {
     onSelect: (o: ApiCatalogOffer) => void;
     showServerBadge?: boolean;
   }) => (
-    <div className="scroll-slim grid max-h-[28rem] grid-cols-1 gap-2.5 overflow-y-auto pr-1 2xl:grid-cols-2">
-      {list.slice(0, RENDER_LIMIT).map((o) => {
-        const selected = opts.selectedIds.includes(offerKey(o));
-        return (
-          <div
-            key={offerKey(o)}
-            role="button" tabIndex={0} aria-pressed={selected}
-            onClick={() => opts.onSelect(o)}
-            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onSelect(o); } }}
-            className={`min-w-0 cursor-pointer rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
-          >
-            <span className="flex min-w-0 items-start gap-3">
-              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{o.serviceName.charAt(0)}</span>
+    <div className="relative">
+      <div className="scroll-slim grid max-h-[24rem] grid-cols-1 gap-1.5 overflow-y-auto pb-1 pr-1 sm:grid-cols-2">
+        {list.slice(0, RENDER_LIMIT).map((o) => {
+          const selected = opts.selectedIds.includes(offerKey(o));
+          return (
+            <div
+              key={offerKey(o)}
+              role="button" tabIndex={0} aria-pressed={selected}
+              onClick={() => opts.onSelect(o)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onSelect(o); } }}
+              className={`flex min-h-[3.5rem] min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-500/40" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40"}`}
+            >
+              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{o.serviceName.charAt(0)}</span>
               <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-start justify-between gap-2">
-                  <span className="min-w-0 break-words font-bold leading-snug text-slate-900" title={o.serviceName}>{o.serviceName}</span>
-                  <span className="-mr-1.5 -mt-1 shrink-0">
-                    <Bookmark active={favourites.has(o.serviceId)} onToggle={() => toggleFavourite(o.serviceId)} label={o.serviceName} />
-                  </span>
+                <span className="block truncate text-sm font-semibold leading-5 text-slate-900" title={o.serviceName}>{o.serviceName}</span>
+                <span className="block truncate text-[11px] font-medium leading-4 text-slate-500">
+                  {flagForCountry(o.countryCode)} {o.countryName}
+                  {o.stock !== null ? ` · ${o.stock.toLocaleString()} left` : " · stock n/a"}
+                  {o.durationLabel ? ` · ${o.durationLabel}` : o.validityLabel ? ` · ${o.validityLabel}` : ""}
+                  {o.operatorLabel && server === "global" ? ` · ${o.operatorLabel}` : ""}
                 </span>
                 {(opts.showServerBadge || o.cardType) && (
-                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {opts.showServerBadge && <span className="badge-indigo max-w-full truncate !px-1.5 !py-0.5 !text-[10px]">{o.serverName || serverById(o.serverId).name}</span>}
-                    {o.cardType && <span className="badge-slate max-w-full truncate !px-1.5 !py-0.5 !text-[10px]">{cardTypeLabel(o.cardType)}</span>}
+                  <span className="mt-1 flex flex-nowrap items-center gap-1">
+                    {opts.showServerBadge && <span className="badge-indigo shrink-0 !px-1.5 !py-0 !text-[10px] !leading-4" title={o.serverName || serverById(o.serverId).name}>{{ "all-in-one": "All in One", ltr1: "LTR 1", ltr2: "LTR 2", str1: "STR 1", str2: "STR 2", global: "Global" }[o.serverId] || o.serverName || serverById(o.serverId).name}</span>}
+                    {o.cardType && <span className="badge-slate max-w-full truncate !px-1.5 !py-0 !text-[10px] !leading-4">{cardTypeLabel(o.cardType)}</span>}
                   </span>
                 )}
-                <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-                  <span className="min-w-0 break-words text-xs font-medium leading-5 text-slate-500">
-                    {flagForCountry(o.countryCode)} {o.countryName}
-                    {o.stock !== null ? ` · ${o.stock.toLocaleString()} in stock` : " · stock not reported"}
-                    {o.durationLabel ? ` · ${o.durationLabel}` : o.validityLabel ? ` · ${o.validityLabel}` : ""}
-                    {o.operatorLabel && server === "global" ? ` · ${o.operatorLabel}` : ""}
-                  </span>
-                  <span className="shrink-0 font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(o.price)}</span>
-                </span>
               </span>
-            </span>
-          </div>
-        );
-      })}
+              {selected && (
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white" aria-hidden="true">
+                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
+              </span>
+                    )}
+              <span className="shrink-0 font-display text-[15px] font-extrabold tabular-nums text-indigo-500">{fmt(o.price)}</span>
+              <span className="-mr-1 shrink-0">
+                <Bookmark active={favourites.has(o.serviceId)} onToggle={() => toggleFavourite(o.serviceId)} label={o.serviceName} />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {list.length > 8 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-8 items-end justify-center bg-gradient-to-t from-white/90 to-transparent dark:from-transparent" aria-hidden="true">
+          <span className="pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Scroll for more</span>
+        </div>
+      )}
     </div>
   );
 
@@ -1044,7 +1050,7 @@ function BuyInner() {
             <>
               <p className="mt-4 text-sm leading-6 text-slate-500">Real SIM cards, USA. Pick a service, then a duration from the live tiers.</p>
               {listStatus(serviceGroups.length)}
-              <div className="scroll-slim mt-3 grid max-h-[24rem] grid-cols-1 gap-2 overflow-y-auto pr-1 2xl:grid-cols-2">
+              <div className="scroll-slim mt-3 grid max-h-[24rem] grid-cols-1 gap-1.5 overflow-y-auto pb-1 pr-1 sm:grid-cols-2">
                 {serviceGroups.slice(0, RENDER_LIMIT).map((g) => {
                   const from = Math.min(...g.offers.map((o) => o.price));
                   const available = Math.max(...g.offers.map((o) => o.stock ?? 0));
@@ -1054,21 +1060,19 @@ function BuyInner() {
                       key={g.serviceId} role="button" tabIndex={0} aria-pressed={selected}
                       onClick={() => { setGroupServiceId(g.serviceId); setSelectedOfferId(""); }}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setGroupServiceId(g.serviceId); setSelectedOfferId(""); } }}
-                      className={`min-w-0 cursor-pointer rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
-                    >
-                      <span className="flex min-w-0 items-start gap-3">
-                        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
+                      className={`flex min-h-[3.5rem] min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-500/40" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40"}`}>
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
                         <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-start justify-between gap-2">
-                            <span className="min-w-0 break-words font-bold leading-snug text-slate-900" title={g.serviceName}>{g.serviceName}</span>
-                            <span className="-mr-1.5 -mt-1 shrink-0"><Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} /></span>
-                          </span>
-                          <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-                            <span className="min-w-0 break-words text-xs font-medium leading-5 text-slate-500">{available.toLocaleString()} available · {g.offers.length} duration{g.offers.length === 1 ? "" : "s"}</span>
-                            <span className="shrink-0 text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
-                          </span>
+                          <span className="block truncate text-sm font-semibold leading-5 text-slate-900" title={g.serviceName}>{g.serviceName}</span>
+                          <span className="block truncate text-[11px] font-medium leading-4 text-slate-500">{available.toLocaleString()} left · {g.offers.length} duration{g.offers.length === 1 ? "" : "s"}</span>
                         </span>
+                        {selected && (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white" aria-hidden="true">
+                        <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
                       </span>
+                    )}
+                        <span className="shrink-0 text-right text-[11px] leading-4 text-slate-400">from<span className="block font-display text-[15px] font-extrabold tabular-nums text-indigo-500">{fmt(from)}</span></span>
+                        <span className="-mr-1 shrink-0"><Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} /></span>
                     </div>
                   );
                 })}
@@ -1276,7 +1280,7 @@ function BuyInner() {
                   : ""}
               </p>
               {listStatus(serviceGroups.length)}
-              <div className="scroll-slim mt-3 grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 2xl:grid-cols-2">
+              <div className="scroll-slim mt-3 grid max-h-[24rem] grid-cols-1 gap-1.5 overflow-y-auto pb-1 pr-1 sm:grid-cols-2">
                 {serviceGroups.slice(0, RENDER_LIMIT).map((g) => {
                   const from = Math.min(...g.offers.map((o) => o.price));
                   const countryCount = new Set(g.offers.map((o) => o.countryCode)).size;
@@ -1286,21 +1290,19 @@ function BuyInner() {
                       key={g.serviceId} role="button" tabIndex={0} aria-pressed={selected}
                       onClick={() => { setGroupServiceId(g.serviceId); setGlobalCountry(""); setOperator(""); }}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setGroupServiceId(g.serviceId); setGlobalCountry(""); setOperator(""); } }}
-                      className={`min-w-0 cursor-pointer rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
-                    >
-                      <span className="flex min-w-0 items-start gap-3">
-                        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
+                      className={`flex min-h-[3.5rem] min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-500/40" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40"}`}>
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
                         <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-start justify-between gap-2">
-                            <span className="min-w-0 break-words font-bold leading-snug text-slate-900" title={g.serviceName}>{g.serviceName}</span>
-                            <span className="-mr-1.5 -mt-1 shrink-0"><Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} /></span>
-                          </span>
-                          <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-                            <span className="min-w-0 break-words text-xs font-medium leading-5 text-slate-500">{countryCount} countr{countryCount === 1 ? "y" : "ies"} available</span>
-                            <span className="shrink-0 text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
-                          </span>
+                          <span className="block truncate text-sm font-semibold leading-5 text-slate-900" title={g.serviceName}>{g.serviceName}</span>
+                          <span className="block truncate text-[11px] font-medium leading-4 text-slate-500">{countryCount} countr{countryCount === 1 ? "y" : "ies"}</span>
                         </span>
+                        {selected && (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white" aria-hidden="true">
+                        <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
                       </span>
+                    )}
+                        <span className="shrink-0 text-right text-[11px] leading-4 text-slate-400">from<span className="block font-display text-[15px] font-extrabold tabular-nums text-indigo-500">{fmt(from)}</span></span>
+                        <span className="-mr-1 shrink-0"><Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} /></span>
                     </div>
                   );
                 })}
@@ -1310,11 +1312,11 @@ function BuyInner() {
 
               {activeGroup && (
                 <>
-                  <p className="label mt-6">
+                  <p className="label mt-6 !text-[11px] uppercase tracking-wider">
                     Country — {activeGroup.serviceName}
                     <span className="ml-2 font-normal text-slate-400">{globalCountries.length} available for this service</span>
                   </p>
-                  <div className="scroll-slim mt-2 grid max-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 2xl:grid-cols-2">
+                  <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {globalCountries.map((c) => {
                       const from = Math.min(...c.offers.map((o) => o.price));
                       const stock = c.offers.reduce((s, o) => s + (o.stock ?? 0), 0);
@@ -1324,13 +1326,19 @@ function BuyInner() {
                         <button
                           key={c.code} type="button" aria-pressed={selected}
                           onClick={() => { setGlobalCountry(c.code); setOperator(""); }}
-                          className={`flex min-w-0 items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
+                          className={`flex min-h-[3.25rem] min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-500/40" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40"}`}
                         >
-                          <span className="min-w-0">
-                            <span className="block break-words font-bold leading-snug text-slate-900">{flagForCountry(c.code)} {c.name}</span>
-                            <span className="mt-0.5 block text-xs font-medium text-slate-500">{dial || c.code} · {stock.toLocaleString()} in stock</span>
+                          <span className="w-7 shrink-0 text-center text-lg leading-none" aria-hidden="true">{flagForCountry(c.code)}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold leading-5 text-slate-900" title={c.name}>{c.name}</span>
+                            <span className="block truncate text-[11px] font-medium leading-4 text-slate-500">{dial || c.code} · {stock.toLocaleString()} in stock</span>
                           </span>
-                          <span className="shrink-0 font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</span>
+                          {selected && (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white" aria-hidden="true">
+                        <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
+                      </span>
+                    )}
+                          <span className="shrink-0 font-display text-[15px] font-extrabold tabular-nums text-indigo-500">{fmt(from)}</span>
                         </button>
                       );
                     })}
