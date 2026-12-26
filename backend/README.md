@@ -89,7 +89,7 @@ npm run dev                        # http://localhost:3000
 | `ICKSMS_BASE_URL` | `https://icksms.com` | icksms API domain |
 | `APICC_API_KEY` | (empty) | api.cc API token — generate/view it at Personal Center → API Settings; never share it |
 | `APICC_BASE_URL` | `https://api.cc` | api.cc API domain |
-| `PRICE_MARKUP_PERCENT` | `50` | Customer markup over live provider cost (provider $1.00 → customer $1.50 at 50) |
+| `PRICE_MARKUP_PERCENT` | `20` | Customer markup over live provider cost (provider $1.00 → customer $1.20 at 20) |
 | `APICC_CNY_USD_RATE` | `0.14` | Approximate CNY→USD rate for converting api.cc (yuan-implied) prices; keep current |
 | `SMS_PROVIDER_REAL_SIM` | (empty = `SMS_PROVIDER`) | Provider for the Real Sim server: `simulated` \| `icksms` \| `apicc` |
 | `SMS_PROVIDER_API` | (empty = `SMS_PROVIDER`) | Provider for the API Server: `simulated` \| `icksms` \| `apicc` |
@@ -157,8 +157,8 @@ when a server's provider is real and configured, the customer price is the
 provider's live cost converted to USD plus `PRICE_MARKUP_PERCENT` (default
 50), rounded to cents with a $0.10 minimum:
 
-- icksms: `max($0.10, round2(cheapest in-stock tier USDT × 1.50))` (USDT = USD 1:1)
-- api.cc: `max($0.10, round2(cheapest in-stock app CNY × APICC_CNY_USD_RATE × 1.50))`
+- icksms: `max($0.10, round2(cheapest in-stock tier USDT × 1.20 at the default 20%))` (USDT = USD 1:1)
+- api.cc: `max($0.10, round2(cheapest in-stock app CNY × APICC_CNY_USD_RATE × 1.20 at the default 20%))`
 
 Provider prices are cached per provider for ~5 minutes with single-flight
 de-duplication (api.cc `app/list` allows 24/60s per token; icksms 20/s), so

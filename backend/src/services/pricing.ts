@@ -29,8 +29,8 @@ export { MIN_CUSTOMER_PRICE_USD };
  * the provider's live cost converted to USD plus PRICE_MARKUP_PERCENT
  * (default 50):
  *
- *   icksms:  customer = max($0.10, round2(provider USDT × 1.50))
- *   api.cc:  customer = max($0.10, round2(provider CNY × APICC_CNY_USD_RATE × 1.50))
+ *   icksms:  customer = max($0.10, round2(provider USDT × 1.20 at the default 20%))
+ *   api.cc:  customer = max($0.10, round2(provider CNY × APICC_CNY_USD_RATE × 1.20 at the default 20%))
  *
  * Provider prices are cached per provider for ~5 minutes with single-flight
  * de-duplication, so page loads never call a provider directly (api.cc

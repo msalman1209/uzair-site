@@ -59,10 +59,10 @@ const waEntry = (providerPrice, currency = "USDT", countryCode = "US") => ({
 
 // --- Pricing math ---
 
-await test("markup math: 50% default decision ($1.00 -> $1.50, $2.00 -> $3.00)", () => {
-  expect(customerPriceFromUsd(1, 50) === 1.5, `got ${customerPriceFromUsd(1, 50)}`);
-  expect(customerPriceFromUsd(2, 50) === 3, `got ${customerPriceFromUsd(2, 50)}`);
-  expect(customerPriceForProviderPrice({ providerPrice: 1.5, currency: "USDT" }, 50, 0.14) === 2.25, "icksms 1.50 USDT -> $2.25");
+await test("markup math: 20% default decision ($1.00 -> $1.20, $2.00 -> $2.40)", () => {
+  expect(customerPriceFromUsd(1, 20) === 1.2, `got ${customerPriceFromUsd(1, 20)}`);
+  expect(customerPriceFromUsd(2, 20) === 2.4, `got ${customerPriceFromUsd(2, 20)}`);
+  expect(customerPriceForProviderPrice({ providerPrice: 1.5, currency: "USDT" }, 20, 0.14) === 1.8, "icksms 1.50 USDT -> $1.80");
 });
 
 await test("markup math: custom percent", () => {
@@ -212,12 +212,12 @@ await test("stale cache served when refresh fails after TTL", async () => {
   });
   const pricing = new PricingService({ now: () => now, providerForServer: () => provider });
   const first = await pricing.getServerPricing("real-sim");
-  expect(first.prices.get("WhatsApp|US").customerPrice === 3, "first price $3.00");
+  expect(first.prices.get("WhatsApp|US").customerPrice === 2.4, "first price $2.40 at default 20% markup");
   now += 6 * 60 * 1000;
   fail = true;
   const second = await pricing.getServerPricing("real-sim");
   expect(second.available && second.stale && second.source === "live", "stale cache must be served");
-  expect(second.prices.get("WhatsApp|US").customerPrice === 3, "stale price unchanged");
+  expect(second.prices.get("WhatsApp|US").customerPrice === 2.4, "stale price unchanged");
 });
 
 await test("configured provider failing with no cache: unavailable + buy blocked (503), cooldown stops refetch", async () => {

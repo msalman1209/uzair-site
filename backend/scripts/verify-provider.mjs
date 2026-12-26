@@ -60,7 +60,7 @@ function envNumber(name, fallback, isValid) {
   const value = Number(raw);
   return Number.isFinite(value) && isValid(value) ? value : fallback;
 }
-const markupPercent = envNumber("PRICE_MARKUP_PERCENT", 50, (v) => v >= 0 && v <= 1000);
+const markupPercent = envNumber("PRICE_MARKUP_PERCENT", 20, (v) => v >= 0 && v <= 1000);
 const apiccCnyUsdRate = envNumber("APICC_CNY_USD_RATE", 0.14, (v) => v > 0 && v <= 10);
 
 /** Print up to 10 popular-service live prices: provider cost -> USD -> our price. */
