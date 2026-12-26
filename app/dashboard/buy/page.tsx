@@ -217,10 +217,10 @@ function YourNumbersPanel({ activations, refresh, demoMode }: {
     : <span className="badge-slate">Expired</span>;
 
   return (
-    <section className="card overflow-hidden xl:sticky xl:top-24" aria-label="Your numbers">
+    <section className="card min-w-0 overflow-hidden xl:sticky xl:top-24" aria-label="Your numbers">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-5 py-4">
-        <div>
-          <h2 className="section-title">Your Numbers</h2>
+        <div className="min-w-0">
+          <h2 className="section-title break-words">Your Numbers</h2>
           <p className="mt-0.5 text-xs font-medium text-slate-500">
             {received} received · {waiting} waiting{demoMode ? " · demo data" : ""}
           </p>
@@ -243,8 +243,8 @@ function YourNumbersPanel({ activations, refresh, demoMode }: {
             <p className="mt-1 text-sm text-slate-500">Buy a number on the left and it will appear here, listening for its SMS code.</p>
           </div>
         ) : (
-          <div className="scroll-slim mt-4 max-h-[32rem] overflow-auto">
-            <table className="w-full min-w-[520px] text-left text-sm">
+          <div className="scroll-slim mt-4 max-h-[32rem] min-w-0 overflow-auto">
+            <table className="w-full min-w-[480px] text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
                   <th className="px-3 py-2.5 pr-3 font-semibold">Number</th>
@@ -715,7 +715,7 @@ function BuyInner() {
     onSelect: (o: ApiCatalogOffer) => void;
     showServerBadge?: boolean;
   }) => (
-    <div className="scroll-slim grid max-h-[28rem] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+    <div className="scroll-slim grid max-h-[28rem] grid-cols-1 gap-2.5 overflow-y-auto pr-1 2xl:grid-cols-2">
       {list.slice(0, RENDER_LIMIT).map((o) => {
         const selected = opts.selectedIds.includes(offerKey(o));
         return (
@@ -724,27 +724,33 @@ function BuyInner() {
             role="button" tabIndex={0} aria-pressed={selected}
             onClick={() => opts.onSelect(o)}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onSelect(o); } }}
-            className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
+            className={`min-w-0 cursor-pointer rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
           >
-            <span className="flex min-w-0 items-center gap-3">
+            <span className="flex min-w-0 items-start gap-3">
               <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{o.serviceName.charAt(0)}</span>
-              <span className="min-w-0">
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate font-bold text-slate-900">{o.serviceName}</span>
-                  {opts.showServerBadge && <span className="badge-indigo !px-1.5 !py-0.5 !text-[10px]">{o.serverName || serverById(o.serverId).name}</span>}
-                  {o.cardType && <span className="badge-slate !px-1.5 !py-0.5 !text-[10px]">{cardTypeLabel(o.cardType)}</span>}
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-start justify-between gap-2">
+                  <span className="min-w-0 break-words font-bold leading-snug text-slate-900" title={o.serviceName}>{o.serviceName}</span>
+                  <span className="-mr-1.5 -mt-1 shrink-0">
+                    <Bookmark active={favourites.has(o.serviceId)} onToggle={() => toggleFavourite(o.serviceId)} label={o.serviceName} />
+                  </span>
                 </span>
-                <span className="mt-0.5 block truncate text-xs font-medium text-slate-500">
-                  {flagForCountry(o.countryCode)} {o.countryName}
-                  {o.stock !== null ? ` · ${o.stock.toLocaleString()} in stock` : " · stock not reported"}
-                  {o.durationLabel ? ` · ${o.durationLabel}` : o.validityLabel ? ` · ${o.validityLabel}` : ""}
-                  {o.operatorLabel && server === "global" ? ` · ${o.operatorLabel}` : ""}
+                {(opts.showServerBadge || o.cardType) && (
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {opts.showServerBadge && <span className="badge-indigo max-w-full truncate !px-1.5 !py-0.5 !text-[10px]">{o.serverName || serverById(o.serverId).name}</span>}
+                    {o.cardType && <span className="badge-slate max-w-full truncate !px-1.5 !py-0.5 !text-[10px]">{cardTypeLabel(o.cardType)}</span>}
+                  </span>
+                )}
+                <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+                  <span className="min-w-0 break-words text-xs font-medium leading-5 text-slate-500">
+                    {flagForCountry(o.countryCode)} {o.countryName}
+                    {o.stock !== null ? ` · ${o.stock.toLocaleString()} in stock` : " · stock not reported"}
+                    {o.durationLabel ? ` · ${o.durationLabel}` : o.validityLabel ? ` · ${o.validityLabel}` : ""}
+                    {o.operatorLabel && server === "global" ? ` · ${o.operatorLabel}` : ""}
+                  </span>
+                  <span className="shrink-0 font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(o.price)}</span>
                 </span>
               </span>
-            </span>
-            <span className="flex shrink-0 items-center gap-1">
-              <span className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(o.price)}</span>
-              <Bookmark active={favourites.has(o.serviceId)} onToggle={() => toggleFavourite(o.serviceId)} label={o.serviceName} />
             </span>
           </div>
         );
@@ -781,7 +787,7 @@ function BuyInner() {
   );
 
   const summaryBlock = (
-    <div className="sticky bottom-4 z-10 mt-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-lift">
+    <div className="mt-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-card">
       <p className="eyebrow">Order summary</p>
       <dl className="mt-3 space-y-2 text-sm">
         {breakdown.map((line, i) => (
@@ -864,7 +870,7 @@ function BuyInner() {
         </div>
       </div>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_430px]">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
         {/* Left: buy panel */}
         <section className="card min-w-0 p-5 sm:p-6" aria-label={`Buy on ${srv.name}`}>
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -988,7 +994,7 @@ function BuyInner() {
           {/* ---------- LTR 1 ---------- */}
           {server === "ltr1" && (
             <>
-              <p className="mt-4 text-sm leading-6 text-slate-500">Long-term rentals. Grid shows live name, stock and price; the order bar stays pinned while you scroll.</p>
+              <p className="mt-4 text-sm leading-6 text-slate-500">Long-term rentals. Grid shows live name, stock and price; the order total is below the controls.</p>
               {listStatus(listOffers.length)}
               <div className="mt-3">
                 {pricesLoading ? <p className="py-8 text-center text-sm font-medium text-slate-500">Loading live prices…</p>
@@ -1007,8 +1013,8 @@ function BuyInner() {
                   ? <PrefixPicker serverId={effectiveOffer?.serverId || server} offer={effectiveOffer} demoMode={demoMode} backendMode={backendMode} selected={areaCodes} onChange={setAreaCodes} />
                   : <p className="text-sm text-amber-700">Area-code selection is not supported on this server right now.</p>}
               </div>
-              {/* Sticky order bar */}
-              <div className="sticky bottom-4 z-10 mt-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-lift">
+              {/* Order bar (static — sits below the controls, never over the grid) */}
+              <div className="mt-6 rounded-2xl border border-indigo-200 bg-white p-5 shadow-card">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="truncate font-display text-base font-bold text-slate-900">{effectiveOffer ? effectiveOffer.serviceName : "Select a service"}</p>
@@ -1038,7 +1044,7 @@ function BuyInner() {
             <>
               <p className="mt-4 text-sm leading-6 text-slate-500">Real SIM cards, USA. Pick a service, then a duration from the live tiers.</p>
               {listStatus(serviceGroups.length)}
-              <div className="scroll-slim mt-3 grid max-h-[24rem] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+              <div className="scroll-slim mt-3 grid max-h-[24rem] grid-cols-1 gap-2 overflow-y-auto pr-1 2xl:grid-cols-2">
                 {serviceGroups.slice(0, RENDER_LIMIT).map((g) => {
                   const from = Math.min(...g.offers.map((o) => o.price));
                   const available = Math.max(...g.offers.map((o) => o.stock ?? 0));
@@ -1048,24 +1054,26 @@ function BuyInner() {
                       key={g.serviceId} role="button" tabIndex={0} aria-pressed={selected}
                       onClick={() => { setGroupServiceId(g.serviceId); setSelectedOfferId(""); }}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setGroupServiceId(g.serviceId); setSelectedOfferId(""); } }}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
+                      className={`min-w-0 cursor-pointer rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
                     >
-                      <span className="flex min-w-0 items-center gap-3">
+                      <span className="flex min-w-0 items-start gap-3">
                         <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
-                        <span className="min-w-0">
-                          <span className="block truncate font-bold text-slate-900">{g.serviceName}</span>
-                          <span className="mt-0.5 block text-xs font-medium text-slate-500">{available.toLocaleString()} available · {g.offers.length} duration{g.offers.length === 1 ? "" : "s"}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex min-w-0 items-start justify-between gap-2">
+                            <span className="min-w-0 break-words font-bold leading-snug text-slate-900" title={g.serviceName}>{g.serviceName}</span>
+                            <span className="-mr-1.5 -mt-1 shrink-0"><Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} /></span>
+                          </span>
+                          <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+                            <span className="min-w-0 break-words text-xs font-medium leading-5 text-slate-500">{available.toLocaleString()} available · {g.offers.length} duration{g.offers.length === 1 ? "" : "s"}</span>
+                            <span className="shrink-0 text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
+                          </span>
                         </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1">
-                        <span className="text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
-                        <Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} />
                       </span>
                     </div>
                   );
                 })}
                 {!pricesLoading && serviceGroups.length === 0 && emptyState(query || favOnly ? "No service matches your search/filter." : "No live offers available right now.")}
-                {pricesLoading && <p className="py-8 text-center text-sm font-medium text-slate-500 sm:col-span-2">Loading live prices…</p>}
+                {pricesLoading && <p className="py-8 text-center text-sm font-medium text-slate-500 2xl:col-span-2">Loading live prices…</p>}
               </div>
               {activeGroup && (
                 <div className="mt-5">
@@ -1268,7 +1276,7 @@ function BuyInner() {
                   : ""}
               </p>
               {listStatus(serviceGroups.length)}
-              <div className="scroll-slim mt-3 grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+              <div className="scroll-slim mt-3 grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 2xl:grid-cols-2">
                 {serviceGroups.slice(0, RENDER_LIMIT).map((g) => {
                   const from = Math.min(...g.offers.map((o) => o.price));
                   const countryCount = new Set(g.offers.map((o) => o.countryCode)).size;
@@ -1278,24 +1286,26 @@ function BuyInner() {
                       key={g.serviceId} role="button" tabIndex={0} aria-pressed={selected}
                       onClick={() => { setGroupServiceId(g.serviceId); setGlobalCountry(""); setOperator(""); }}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setGroupServiceId(g.serviceId); setGlobalCountry(""); setOperator(""); } }}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
+                      className={`min-w-0 cursor-pointer rounded-2xl border px-4 py-3.5 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
                     >
-                      <span className="flex min-w-0 items-center gap-3">
+                      <span className="flex min-w-0 items-start gap-3">
                         <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-bold ring-1 ring-inset ring-indigo-600/10 ${selected ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-700"}`}>{g.serviceName.charAt(0)}</span>
-                        <span className="min-w-0">
-                          <span className="block truncate font-bold text-slate-900">{g.serviceName}</span>
-                          <span className="mt-0.5 block text-xs font-medium text-slate-500">{countryCount} countr{countryCount === 1 ? "y" : "ies"} available</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex min-w-0 items-start justify-between gap-2">
+                            <span className="min-w-0 break-words font-bold leading-snug text-slate-900" title={g.serviceName}>{g.serviceName}</span>
+                            <span className="-mr-1.5 -mt-1 shrink-0"><Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} /></span>
+                          </span>
+                          <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+                            <span className="min-w-0 break-words text-xs font-medium leading-5 text-slate-500">{countryCount} countr{countryCount === 1 ? "y" : "ies"} available</span>
+                            <span className="shrink-0 text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
+                          </span>
                         </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1">
-                        <span className="text-sm text-slate-500">from <strong className="font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</strong></span>
-                        <Bookmark active={favourites.has(g.serviceId)} onToggle={() => toggleFavourite(g.serviceId)} label={g.serviceName} />
                       </span>
                     </div>
                   );
                 })}
                 {!pricesLoading && serviceGroups.length === 0 && emptyState(query || favOnly ? "No service matches your search/filter." : "No live offers available right now.")}
-                {pricesLoading && <p className="py-8 text-center text-sm font-medium text-slate-500 sm:col-span-2">Loading live prices…</p>}
+                {pricesLoading && <p className="py-8 text-center text-sm font-medium text-slate-500 2xl:col-span-2">Loading live prices…</p>}
               </div>
 
               {activeGroup && (
@@ -1304,7 +1314,7 @@ function BuyInner() {
                     Country — {activeGroup.serviceName}
                     <span className="ml-2 font-normal text-slate-400">{globalCountries.length} available for this service</span>
                   </p>
-                  <div className="scroll-slim mt-2 grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                  <div className="scroll-slim mt-2 grid max-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 2xl:grid-cols-2">
                     {globalCountries.map((c) => {
                       const from = Math.min(...c.offers.map((o) => o.price));
                       const stock = c.offers.reduce((s, o) => s + (o.stock ?? 0), 0);
@@ -1314,10 +1324,10 @@ function BuyInner() {
                         <button
                           key={c.code} type="button" aria-pressed={selected}
                           onClick={() => { setGlobalCountry(c.code); setOperator(""); }}
-                          className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
+                          className={`flex min-w-0 items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${selected ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"}`}
                         >
                           <span className="min-w-0">
-                            <span className="block truncate font-bold text-slate-900">{flagForCountry(c.code)} {c.name}</span>
+                            <span className="block break-words font-bold leading-snug text-slate-900">{flagForCountry(c.code)} {c.name}</span>
                             <span className="mt-0.5 block text-xs font-medium text-slate-500">{dial || c.code} · {stock.toLocaleString()} in stock</span>
                           </span>
                           <span className="shrink-0 font-display text-base font-extrabold tabular-nums text-indigo-500">{fmt(from)}</span>
