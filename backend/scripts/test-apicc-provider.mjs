@@ -473,11 +473,12 @@ await test("debugPriceSample shows raw categories/apps and mapping without leaki
     if (path === "/api/v1/app/cate") {
       return jsonResponse(envelope({ list: [{ id: 2, name: "美国" }, { id: 3, name: "Canada" }], total: 2 }));
     }
-    return jsonResponse(envelope({ list: [{ id: 11, cate_id: 3, name: "WhatsApp", price: 10, num: 5 }], total: 1 }));
+    return jsonResponse(envelope({ list: [{ id: 11, cate_id: 3, name: "WhatsApp（无售后）", name_en: "WhatsApp", price: 10, num: 5 }], total: 1 }));
   };
   const sample = await provider().debugPriceSample();
   expect(sample.includes("category id=2 name=美国 -> dynamic country: US"), sample);
   expect(sample.includes("category mapping: 美国 -> US, Canada -> CA"), sample);
+  expect(sample.includes("name_en=WhatsApp"), sample);
   expect(sample.includes("normalized=WhatsApp (whatsapp) price=10 num=5"), sample);
   expect(!sample.includes(FAKE_TOKEN), "debug sample must never contain the token");
 });

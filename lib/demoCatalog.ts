@@ -59,6 +59,7 @@ export function demoCatalog(): ApiCatalog {
       name,
       countries: DEMO_COUNTRIES.map((c) => c.code),
       offerCount: DEMO_COUNTRIES.length,
+      totalStock: offers.filter((o) => o.serviceName === name).reduce((sum, o) => sum + (o.stock ?? 0), 0),
     })),
     countries: DEMO_COUNTRIES.map((c) => ({ ...c, offerCount: DEMO_SERVICES.length })),
     offers,

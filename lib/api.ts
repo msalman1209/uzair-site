@@ -184,6 +184,7 @@ export interface ApiCatalogService {
   name: string;
   countries: string[];
   offerCount: number;
+  totalStock?: number;
 }
 
 export interface ApiCatalogCountry {

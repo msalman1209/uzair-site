@@ -5,6 +5,7 @@ import {
   normalizeCountry,
   normalizeService,
   serviceNameMatches,
+  servicePopularityRank,
   toServiceSlug,
 } from "./catalogNormalize";
 import type { NumberProvider, ProviderCatalogOffer, ProviderSms, RentNumberInput, RentedNumber } from "./types";
@@ -434,7 +435,9 @@ export class ApiCcProvider implements NumberProvider {
       if (!entry.countries.includes(offer.countryCode)) entry.countries.push(offer.countryCode);
       byId.set(offer.serviceId, entry);
     }
-    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return [...byId.values()].sort(
+      (a, b) => servicePopularityRank(a.id) - servicePopularityRank(b.id) || a.name.localeCompare(b.name),
+    );
   }
 
   /**
@@ -476,7 +479,11 @@ export class ApiCcProvider implements NumberProvider {
       }
     }
     return [...cheapest.values()].sort(
-      (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryName.localeCompare(b.countryName),
+      (a, b) =>
+        servicePopularityRank(a.serviceId) - servicePopularityRank(b.serviceId) ||
+        (b.stock ?? -1) - (a.stock ?? -1) ||
+        a.serviceName.localeCompare(b.serviceName) ||
+        a.countryName.localeCompare(b.countryName),
     );
   }
 

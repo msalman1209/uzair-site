@@ -5,6 +5,7 @@ import {
   normalizeCountry,
   normalizeService,
   serviceNameMatches,
+  servicePopularityRank,
   toServiceSlug,
 } from "./catalogNormalize";
 import type { NumberProvider, ProviderCatalogOffer, ProviderSms, RentNumberInput, RentedNumber } from "./types";
@@ -437,7 +438,9 @@ export class IckSmsProvider implements NumberProvider {
       if (!entry.countries.includes(offer.countryCode)) entry.countries.push(offer.countryCode);
       byId.set(offer.serviceId, entry);
     }
-    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return [...byId.values()].sort(
+      (a, b) => servicePopularityRank(a.id) - servicePopularityRank(b.id) || a.name.localeCompare(b.name),
+    );
   }
 
   /** Dynamic countries derived from live market offers. */
@@ -470,7 +473,13 @@ export class IckSmsProvider implements NumberProvider {
         minDays: choice.minDays,
         maxDays: choice.maxDays,
       }))
-      .sort((a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryName.localeCompare(b.countryName));
+      .sort(
+        (a, b) =>
+          servicePopularityRank(a.serviceId) - servicePopularityRank(b.serviceId) ||
+          (b.stock ?? -1) - (a.stock ?? -1) ||
+          a.serviceName.localeCompare(b.serviceName) ||
+          a.countryName.localeCompare(b.countryName),
+      );
   }
 
   /**
