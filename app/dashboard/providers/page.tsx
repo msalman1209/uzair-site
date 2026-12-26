@@ -7,10 +7,23 @@ import { useStore } from "@/lib/store";
 const SESSION_KEY = "uzair-site-admin-key";
 
 const SERVER_NAMES: Record<string, string> = {
-  "real-sim": "Real Sim",
-  api: "API Server",
-  "area-code": "Area Code",
+  "all-in-one": "All in One",
+  ltr1: "LTR 1 - LowRate Line",
+  ltr2: "LTR 2 - Real SIM",
+  str1: "STR 1 - USA Carrier 1",
+  str2: "STR 2 - USA Carrier 2",
   global: "Global OTP",
+  // Legacy ids, if an old mapping row still shows up:
+  "real-sim": "LTR 2 - Real SIM (legacy real-sim)",
+  api: "STR 2 - USA Carrier 2 (legacy api)",
+  "area-code": "STR 1 - USA Carrier 1 (legacy area-code)",
+};
+
+const FX_SOURCE_LABELS: Record<string, string> = {
+  frankfurter: "Frankfurter/ECB live",
+  "open-er-api": "Open ER API live",
+  env: "Env fallback",
+  stale: "Stale last-good",
 };
 
 const PROVIDER_NAMES: Record<string, string> = {
@@ -275,6 +288,48 @@ export default function ProvidersPage() {
               );
             })}
           </div>
+
+          {data.pricing && (
+            <section className="card p-5 sm:p-6" aria-label="Pricing and FX">
+              <h2 className="section-title">Pricing &amp; CNY→USD FX</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Admin only — regular users never see the markup or the exchange rate.
+              </p>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Markup</p>
+                  <p className="mt-1 font-display text-xl font-bold text-slate-900">{data.pricing.markupPercent}%</p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">CNY→USD rate in use</p>
+                  <p className="mt-1 font-display text-xl font-bold text-slate-900">
+                    {(data.pricing.apiccFx?.rate ?? data.pricing.apiccCnyUsdRate).toFixed(6)}
+                  </p>
+                  <p className="text-xs text-slate-400">1 CNY = {(data.pricing.apiccFx?.rate ?? data.pricing.apiccCnyUsdRate).toFixed(6)} USD</p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Rate source</p>
+                  <p className="mt-1">
+                    <span className={data.pricing.apiccFx?.source === "stale" ? "badge-amber" : data.pricing.apiccFx?.source === "env" ? "badge-slate" : "badge-emerald"}>
+                      {data.pricing.apiccFx ? (FX_SOURCE_LABELS[data.pricing.apiccFx.source] ?? data.pricing.apiccFx.source) : "Env fallback"}
+                    </span>
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Live FX {data.pricing.apiccFx?.liveEnabled ? "on (APICC_FX_LIVE)" : "off — using APICC_CNY_USD_RATE"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Last fetched</p>
+                  <p className="mt-1 font-display text-base font-bold text-slate-900">
+                    {data.pricing.apiccFx?.fetchedAt ? new Date(data.pricing.apiccFx.fetchedAt).toLocaleString() : "—"}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {data.pricing.apiccFx?.fetchedAt ? "From the live FX source above" : "No live fetch recorded"}
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
 
           <section className="card p-5 sm:p-6">
             <h2 className="section-title">Server mapping</h2>

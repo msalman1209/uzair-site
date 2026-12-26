@@ -1,18 +1,23 @@
 import { Router } from "express";
 import { config } from "../config";
 import { Activation, Referral, User, addTransaction, cleanRow, getUserById, publicActivation, type ActivationRow } from "../db";
-import { requireAuth, type AuthedRequest } from "../middleware/auth";
+import type { AuthedRequest } from "../middleware/auth";
 import { ApiError, badRequest, notFound, randomToken, round2 } from "../utils";
-import { isServerId, serverById } from "../servers";
-import { pollProviderSms, refreshActivation, refreshAndPublic } from "../services/activations";
-import { quoteBuyPrice } from "../services/pricing";
-import { providerForServer } from "../providers/registry";
+import { canonicalServerId } from "../servers";
+import {
+  activationExpiryMs,
+  pollProviderSms,
+  providerForActivation,
+  refreshActivation,
+  refreshAndPublic,
+} from "../services/activations";
+import { pricingService } from "../services/pricing";
+import { executeBuy } from "../services/buy";
 import { ProviderError } from "../providers/types";
 import { SimulatedNumberProvider } from "../providers/simulated";
 
 const router = Router();
 const AUTO_DELIVER_MS = 7000;
-const EXPIRY_MS = 20 * 60 * 1000;
 
 async function ownActivation(req: AuthedRequest, id: string): Promise<ActivationRow> {
   const doc = await Activation.findOne({ id }).lean();
@@ -20,104 +25,126 @@ async function ownActivation(req: AuthedRequest, id: string): Promise<Activation
   return refreshActivation(cleanRow<ActivationRow>(doc)!);
 }
 
+/**
+ * POST /api/numbers/buy (auth)
+ * Body: {serverId, offerId?, serviceId?, service?, countryCode?, quantity?,
+ * cardType?, validity?, areaCodes?, state?, comboServiceIds?, orderType?,
+ * serviceIds?, specificNumber?, expectedTotal?}
+ * 201: {activations, activation, requestedQuantity, fulfilledQuantity,
+ * chargedTotal, unitPrice, partialFailure}
+ * Shown = charged (surcharges included); only fulfilled numbers are
+ * charged; specific numbers are never rented/charged here. See
+ * services/buy.ts for order-type rules.
+ */
 router.post("/buy", async (req: AuthedRequest, res, next) => {
   try {
-    const { serviceId, service, countryCode, serverId } = req.body || {};
-    if (!isServerId(serverId)) throw badRequest("Unknown server");
-    const requestedServiceId =
-      typeof serviceId === "string" && serviceId.trim()
-        ? serviceId.trim()
-        : typeof service === "string" && service.trim()
-          ? service.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
-          : "";
-    if (!requestedServiceId) throw badRequest("Unknown service");
-    if (typeof countryCode !== "string" || !countryCode.trim()) throw badRequest("Unknown country");
-    const server = serverById(serverId);
-    const provider = providerForServer(serverId);
-
-    // Dynamic catalog quote: service/country/price/stock all come from the
-    // provider offer cached by services/pricing.ts. The client's price is
-    // ignored. The quoted offer carries the exact provider item reference
-    // server-side, so the rent below buys exactly what was priced/shown.
-    // Unavailable/no-offer quotes throw before any charge or rent.
-    const { price, offer } = await quoteBuyPrice({
-      serverId,
-      serviceId: requestedServiceId,
-      countryCode: countryCode.trim().toUpperCase(),
-      provider,
-    });
     const user = await getUserById(req.user!.id);
     if (!user) throw notFound("Account not found");
-    if (round2(user.balance) < price)
-      throw new ApiError(402, `Insufficient balance — this number costs $${price.toFixed(2)} and your balance is $${user.balance.toFixed(2)}`);
-
-    // Rent BEFORE charging our user: providers charge only when a number
-    // is issued, and our user is charged only when we have a number.
-    // No silent simulated fallback for a real provider: if it is not
-    // configured, quoteBuyPrice already blocked the buy as unavailable.
-    let rented;
-    try {
-      rented = await provider.rentNumber({
-        serviceId: offer.serviceId,
-        service: offer.serviceName,
-        countryCode: offer.countryCode,
-        serverId,
-        providerItemRef: offer.providerItemRef,
-        expectedProviderPrice: offer.providerPrice,
-      });
-    } catch (e) {
-      if (e instanceof ProviderError) {
-        if (e.kind === "insufficient_provider_balance")
-          throw new ApiError(402, provider.id === "apicc" ? "Provider balance low — top up your api.cc account to rent real numbers." : "Provider balance low — top up your icksms account (USDT) to rent real numbers.");
-        if (e.kind === "no_stock" || e.kind === "not_found")
-          throw new ApiError(402, `No ${offer.serviceName} numbers available for ${offer.countryName} right now — try another service or country.`);
-        if (e.kind === "rate_limited")
-          throw new ApiError(429, "The number provider is rate-limited right now — please try again in a few seconds.");
-        if (e.kind === "auth")
-          throw new ApiError(502, "Number provider authentication failed — check the provider API key in backend/.env.");
-        throw new ApiError(502, `Number provider error: ${e.message}`);
-      }
-      throw e;
-    }
+    const result = await executeBuy(req.body || {}, {
+      assertBalance: (total) => {
+        if (round2(user.balance) < total) {
+          throw new ApiError(
+            402,
+            `Insufficient balance — this order costs $${total.toFixed(2)} and your balance is $${user.balance.toFixed(2)}`,
+          );
+        }
+      },
+    });
 
     const now = Date.now();
-    const token = randomToken(10);
-    const activation: ActivationRow = {
-      id: `act-${now}-${Math.random().toString(36).slice(2, 8)}`,
-      user_id: user.id,
-      service: offer.serviceName,
-      country: offer.countryName,
-      country_code: offer.countryCode,
-      server: server.id,
-      server_name: server.name,
-      number: rented.number,
-      price,
-      status: "listening",
-      code: null,
-      created_at: now,
-      expires_at: now + EXPIRY_MS,
-      api_link: `${config.backendPublicUrl}/a/${token}`,
-      api_token: token,
-      refundable: server.refundable ? 1 : 0,
-      provider: provider.id,
-      provider_activation_id: rented.providerActivationId,
-      provider_price: rented.price ?? offer.providerPrice,
-      provider_expires_at: rented.expiresAt,
-    };
-    await Activation.create(activation);
-    await User.updateOne({ id: user.id }, { $inc: { balance: -price } });
-    await addTransaction(user.id, "purchase", -price, `${offer.serviceName} number (${server.name})`);
+    const activations: ActivationRow[] = [];
+    for (const item of result.items) {
+      const token = randomToken(10);
+      const activation: ActivationRow = {
+        id: `act-${now}-${Math.random().toString(36).slice(2, 8)}`,
+        user_id: user.id,
+        service: item.serviceLabel,
+        country: item.offer.countryName,
+        country_code: item.offer.countryCode,
+        server: item.serverId,
+        server_name: item.serverName,
+        number: item.rented.number,
+        price: item.unitPrice,
+        status: "listening",
+        code: null,
+        created_at: now,
+        // Provider rental end time when future (days for long-term
+        // rentals); 20-minute fallback for simulated/no-end-time rentals.
+        expires_at: activationExpiryMs(item.rented.expiresAt, now),
+        api_link: `${config.backendPublicUrl}/a/${token}`,
+        api_token: token,
+        // Honest refundability: real providers have no cancel/refund.
+        refundable: item.providerIsReal ? 0 : 1,
+        provider: item.providerId,
+        provider_activation_id: item.rented.providerActivationId,
+        provider_price: item.providerPrice,
+        provider_expires_at: item.rented.expiresAt,
+      };
+      await Activation.create(activation);
+      activations.push(activation);
+    }
+    await User.updateOne({ id: user.id }, { $inc: { balance: -result.chargedTotal } });
+    const first = result.items[0];
+    await addTransaction(
+      user.id,
+      "purchase",
+      -result.chargedTotal,
+      result.fulfilledQuantity > 1
+        ? `${result.fulfilledQuantity} numbers (${first.serverName})`
+        : `${first.serviceLabel} number (${first.serverName})`,
+    );
     // Referral: 5% of the spend goes to the referrer (if this user was referred).
     if (user.referred_by) {
-      const commission = round2(price * 0.05);
+      const commission = round2(result.chargedTotal * 0.05);
       const referrer = await getUserById(user.referred_by);
       if (referrer && commission > 0) {
         await User.updateOne({ id: referrer.id }, { $inc: { balance: commission } });
         await Referral.updateOne({ referred_user_id: user.id }, { $inc: { earned: commission } });
-        await addTransaction(referrer.id, "referral", commission, `Referral commission — ${user.email} bought ${offer.serviceName}`);
+        await addTransaction(
+          referrer.id,
+          "referral",
+          commission,
+          `Referral commission — ${user.email} bought ${first.serviceLabel}`,
+        );
       }
     }
-    res.status(201).json({ activation: publicActivation(activation), autoDeliverInMs: AUTO_DELIVER_MS });
+    res.status(201).json({
+      activations: activations.map(publicActivation),
+      activation: publicActivation(activations[0]),
+      requestedQuantity: result.requestedQuantity,
+      fulfilledQuantity: result.fulfilledQuantity,
+      chargedTotal: result.chargedTotal,
+      unitPrice: result.unitPrice,
+      partialFailure: result.partialFailure,
+      autoDeliverInMs: AUTO_DELIVER_MS,
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * POST /api/numbers/check-specific (auth)
+ * Body: {serverId, phone, offerId?, serviceId?, countryCode?}
+ * Exact-number availability cannot be guaranteed (no provider endpoint);
+ * only prefix stock for the number's area code is reported when resolvable.
+ */
+router.post("/check-specific", async (req: AuthedRequest, res, next) => {
+  try {
+    const { serverId, phone, offerId, serviceId, countryCode } = req.body || {};
+    if (!canonicalServerId(serverId)) throw badRequest("Unknown server");
+    if (typeof phone !== "string" || phone.replace(/\D/g, "").length < 7) {
+      throw badRequest("Enter a valid phone number to check");
+    }
+    res.json(
+      await pricingService.checkSpecificNumber({
+        serverId,
+        phone,
+        offerId: typeof offerId === "string" ? offerId : undefined,
+        serviceId: typeof serviceId === "string" ? serviceId : undefined,
+        countryCode: typeof countryCode === "string" ? countryCode : undefined,
+      }),
+    );
   } catch (e) {
     next(e);
   }
@@ -146,11 +173,11 @@ router.post("/:id/cancel", async (req: AuthedRequest, res, next) => {
     const row = await ownActivation(req, req.params.id);
     if (row.status !== "listening" || row.code) throw badRequest("Only a listening number with no code received can be cancelled");
     if (!row.refundable) throw badRequest(`${row.server_name} numbers are non-refundable, so this activation cannot be cancelled`);
-    // Real provider: cancel with the provider FIRST. Our user is refunded
-    // only when the provider confirms — if it refuses, its message is
-    // surfaced and no refund is given.
+    // Real provider: cancel with the provider FIRST (the stored provider
+    // that rented it). Our user is refunded only when the provider
+    // confirms — if it refuses, its message is surfaced and no refund.
     if (row.provider && row.provider !== "simulated" && row.provider_activation_id) {
-      const provider = providerForServer(row.server);
+      const provider = providerForActivation(row);
       try {
         await provider.cancelActivation(row.provider_activation_id);
       } catch (e) {

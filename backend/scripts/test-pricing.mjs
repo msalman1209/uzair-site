@@ -2,7 +2,7 @@
 // calls, NO keys, NO purchases. Run: npm run test:provider (node --import tsx).
 // Covers markup math at 20%, CNY conversion, the $0.10 floor, REAL live
 // payload shapes (icksms price/available_count tiers + carrier countries;
-// api.cc Chinese categories + name_en apps), cheapest in-stock selection,
+// api.cc Chinese categories + name_en apps), variant retention + exact-variant dedupe,
 // exact provider item refs, 5-minute single-flight cache, stale/unavailable
 // honesty, simulated synthesis, dynamic catalog shape, no cost exposure, and
 // that the buy quote equals the catalog price shown to the customer.
@@ -100,8 +100,10 @@ await test("icksms real shape: price/available_count tiers + carrier/Chinese cou
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   try {
     const offers = await new IckSmsProvider("https://icksms.com", "test-key").listCatalogOffers();
-    expect(offers.length === 4, `expected 4 dynamic offers (unknown service kept), got ${offers.length}`);
-    const chatgpt = offers.find((o) => o.serviceId === "openai-chatgpt");
+    expect(offers.length === 5, `expected 5 variant offers (2 chatgpt duration tiers + 3, unknown service kept), got ${offers.length}`);
+    const chatgpt = offers.filter((o) => o.serviceId === "openai-chatgpt").sort((a, b) => a.providerPrice - b.providerPrice)[0];
+    expect(offers.filter((o) => o.serviceId === "openai-chatgpt").length === 2, "both duration tiers retained");
+    expect(chatgpt.carrierLabel === "T-Mobile" && chatgpt.numberType === "physical" && chatgpt.cardType === null, `carrier/type/card: ${JSON.stringify(chatgpt)}`);
     expect(chatgpt && chatgpt.countryCode === "US" && chatgpt.providerPrice === 0.15 && chatgpt.providerItemRef === "chatgpt-2d", `chatgpt=${JSON.stringify(chatgpt)}`);
     expect(offers.some((o) => o.serviceId === "gmail-google-youtube" && o.countryCode === "GB"), "UK-3UK -> GB");
     expect(offers.some((o) => o.serviceId === "temu" && o.countryCode === "ID"), "印度尼西亚 -> ID");
@@ -144,8 +146,10 @@ await test("api.cc real shape: Chinese categories + name_en/suffixed apps -> off
     expect(offers.some((o) => o.serviceId === "whatsapp" && o.countryCode === "AU" && o.providerPrice === 11), "澳大利亚 -> AU");
     expect(offers.some((o) => o.serviceId === "whatsapp" && o.countryCode === "ID" && o.providerPrice === 0.03), "印尼 -> ID");
     expect(offers.some((o) => o.serviceId === "whatsapp" && o.countryCode === "GB" && o.providerPrice === 0.8), "英国 -> GB");
-    const waUs = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
-    expect(waUs && waUs.providerPrice === 2.8 && waUs.providerItemRef === "101", `cheapest US category wins: ${JSON.stringify(waUs)}`);
+    const waUsPhysical = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US" && o.numberType === "physical" && o.cardType === "first-time");
+    const waUsVirtual = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US" && o.numberType === "virtual" && o.cardType === "renewal");
+    expect(waUsPhysical && waUsPhysical.providerPrice === 3.5, `physical US variant: ${JSON.stringify(waUsPhysical)}`);
+    expect(waUsVirtual && waUsVirtual.providerPrice === 2.8, `virtual US renewal variant: ${JSON.stringify(waUsVirtual)}`);
     expect(!offers.some((o) => o.providerPrice === 9999), "support listing excluded");
   } finally {
     globalThis.fetch = originalFetch;
@@ -181,7 +185,7 @@ await test("service names: Chinese-only / punctuation name_en never yields punct
   expect(normalizeService("RCS【google chat】").name === "RCS", "icksms bracket note stripped");
 });
 
-await test("api.cc grouping + ordering: variants merge, cheapest wins, popular first then stock", async () => {
+await test("api.cc grouping + ordering: service variants merge, card variants retained, popular first", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
     const envelope = (data) => new Response(JSON.stringify({ code: 1, msg: "ok", time: 1, data }), {
@@ -207,20 +211,19 @@ await test("api.cc grouping + ordering: variants merge, cheapest wins, popular f
   };
   try {
     const apicc = new ApiCcProvider("https://api.cc", "test-token");
-    const pricing = new PricingService({ providerForServer: () => apicc });
+    const pricing = new PricingService({ apiccCnyUsdRate: 0.14, providerForServer: () => apicc });
     const catalog = await pricing.buildCatalogResponse();
     const global = catalog.catalog.servers.global;
     const us = global.offers.filter((o) => o.countryCode === "US");
     expect(global.serviceCount === 5, `variants merged + punctuation excluded: serviceCount=${global.serviceCount}`);
     expect(us.every((o) => /\p{L}/u.test(o.serviceName)), `all names meaningful: ${JSON.stringify(us.map((o) => o.serviceName))}`);
-    expect(us.map((o) => o.serviceId).slice(0, 3).join(",") === "whatsapp,telegram,google",
-      `popular first, got ${us.map((o) => o.serviceId).join(",")}`);
-    expect(us[3].serviceId === "unknownapp" && us[4].serviceName === "快手极速版",
-      `then stock descending, got ${us.map((o) => o.serviceName).join(",")}`);
-    const wa = us.find((o) => o.serviceId === "whatsapp");
-    expect(wa.price === 0.42 && wa.stock === 3, `cheapest WhatsApp variant wins: ${JSON.stringify(wa)}`);
-    const ks = us.find((o) => o.serviceName === "快手极速版");
-    expect(ks.stock === 777, `cheapest Chinese variant wins: ${JSON.stringify(ks)}`);
+    expect(us[0].serviceId === "whatsapp", `popular first, got ${us.map((o) => o.serviceId).join(",")}`);
+    expect(us.every((o) => o.numberType === "virtual"), "global scope is virtual US only");
+    expect(new Set(us.map((o) => o.cardType)).size === 2, "both card types retained on global");
+    const wa = us.filter((o) => o.serviceId === "whatsapp").sort((a, b) => a.price - b.price)[0];
+    expect(wa.price === 0.5 && wa.stock === 5, `virtual WhatsApp price: ${JSON.stringify(wa)}`);
+    const ks = us.filter((o) => o.serviceName === "快手极速版").sort((a, b) => a.price - b.price)[0];
+    expect(ks.stock === 888888, `cheapest exact Chinese variant wins: ${JSON.stringify(ks)}`);
     expect(global.services[0].id === "whatsapp", "services list also popular-first");
   } finally {
     globalThis.fetch = originalFetch;
@@ -260,11 +263,12 @@ await test("same provider serving two servers shares one catalog fetch", async (
   const icksms = mockProvider({ listCatalogOffers: async () => { fetches++; return [waOffer(2)]; } });
   const simulated = new SimulatedNumberProvider();
   const pricing = new PricingService({
-    providerForServer: (id) => (id === "real-sim" || id === "area-code" ? icksms : simulated),
+    providerForServer: (id) => (id === "ltr2" || id === "str1" ? icksms : simulated),
   });
   const all = await pricing.getAllServerPricing();
   expect(fetches === 1, `expected 1 shared fetch, got ${fetches}`);
-  expect(all.find((p) => p.serverId === "real-sim").source === "live", "real-sim live");
+  expect(all.find((p) => p.serverId === "ltr2").source === "live", "ltr2 live");
+  expect(all.length === 5, "five purchasable servers");
   expect(all.find((p) => p.serverId === "global").source === "simulated", "global simulated");
 });
 
@@ -279,12 +283,12 @@ await test("stale cache served when refresh fails after TTL", async () => {
   });
   const pricing = new PricingService({ now: () => now, providerForServer: () => provider });
   const first = await pricing.getServerPricing("real-sim");
-  expect(first.offers.get("whatsapp|US").customerPrice === 2.4, "first price $2.40 at 20% markup");
+  expect(first.offers[0].customerPrice === 2.4, "first price $2.40 at 20% markup");
   now += 6 * 60 * 1000;
   fail = true;
   const second = await pricing.getServerPricing("real-sim");
   expect(second.available && second.stale && second.source === "live", "stale cache must be served");
-  expect(second.offers.get("whatsapp|US").customerPrice === 2.4, "stale price unchanged");
+  expect(second.offers[0].customerPrice === 2.4, "stale price unchanged");
 });
 
 await test("configured provider failing with no cache: unavailable + buy blocked 503, cooldown stops refetch", async () => {
@@ -295,7 +299,7 @@ await test("configured provider failing with no cache: unavailable + buy blocked
   });
   const pricing = new PricingService({ now: () => now, providerForServer: () => provider });
   const state = await pricing.getServerPricing("real-sim");
-  expect(state.source === "unavailable" && state.available === false && state.offers.size === 0, "must be unavailable, no fake offers");
+  expect(state.source === "unavailable" && state.available === false && state.offers.length === 0, "must be unavailable, no fake offers");
   let threw = null;
   try {
     await pricing.quoteBuyPrice({ serverId: "real-sim", serviceId: "whatsapp", countryCode: "US" });
@@ -312,7 +316,7 @@ await test("unconfigured real provider: honestly unavailable, provider never cal
   const provider = mockProvider({ configured: false, listCatalogOffers: async () => { fetches++; return [waOffer(2)]; } });
   const pricing = new PricingService({ providerForServer: () => provider });
   const state = await pricing.getServerPricing("real-sim");
-  expect(state.source === "unavailable" && state.available === false && state.offers.size === 0, "unavailable, no static prices");
+  expect(state.source === "unavailable" && state.available === false && state.offers.length === 0, "unavailable, no static prices");
   expect(fetches === 0, "unconfigured provider must not be called");
 });
 
@@ -329,21 +333,23 @@ await test("dynamic catalog shape; price equals buy quote; exact item ref intern
   const provider = mockProvider({ listCatalogOffers: async () => [waOffer(2)] });
   const pricing = new PricingService({
     markupPercent: 20,
-    providerForServer: (id) => (id === "real-sim" ? provider : new SimulatedNumberProvider()),
+    providerForServer: (id) => (id === "ltr2" ? provider : new SimulatedNumberProvider()),
   });
   const catalog = await pricing.buildCatalogResponse();
-  expect(Array.isArray(catalog.servers) && catalog.servers.length === 4, "four server products");
-  const serverCatalog = catalog.catalog.servers["real-sim"];
-  expect(serverCatalog.available && serverCatalog.source === "live", "real-sim live");
+  expect(Array.isArray(catalog.servers) && catalog.servers.length === 6, "six server products incl all-in-one");
+  expect(Object.keys(catalog.catalog.servers).length === 6, "catalog covers all six servers");
+  expect(catalog.catalog.servers["all-in-one"].offerCount > 0, "all-in-one aggregate offers");
+  const serverCatalog = catalog.catalog.servers["ltr2"];
+  expect(serverCatalog.available && serverCatalog.source === "live", "ltr2 live");
   expect(serverCatalog.serviceCount === 1 && serverCatalog.countryCount === 1 && serverCatalog.offerCount === 1, "dynamic counts");
   const shown = serverCatalog.offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
-  expect(shown && shown.price === 2.4 && shown.stock === 5, `shown=${JSON.stringify(shown)}`);
+  expect(shown && shown.price === 2.4 && shown.stock === 5 && shown.offerId && shown.serverId === "ltr2", `shown=${JSON.stringify(shown)}`);
   const quote = await pricing.quoteBuyPrice({ serverId: "real-sim", serviceId: "whatsapp", countryCode: "US" });
   expect(quote.price === shown.price, `buy quote ${quote.price} must equal catalog price ${shown.price}`);
   expect(quote.offer.providerItemRef === "secret-item-ref", "quote carries exact internal item ref");
   const json = JSON.stringify(catalog);
   expect(!json.includes("providerPrice") && !json.includes("providerItemRef") && !json.includes("secret-item-ref"), "catalog must not expose cost/item ref");
-  expect(!json.includes("markup") && !json.includes("USDT") && !json.includes("icksms"), "catalog must not expose markup/currency/provider");
+  expect(!json.includes("markup") && !json.includes("USDT") && !json.includes("icksms") && !json.includes("apicc"), "catalog must not expose markup/currency/provider");
 });
 
 await test("live provider with no offer for combo: buy blocked with 409 no-stock", async () => {
@@ -357,7 +363,7 @@ await test("live provider with no offer for combo: buy blocked with 409 no-stock
 });
 
 await test("api.cc live pricing: CNY converted then 20% markup (10 CNY -> $1.68 at 0.14)", async () => {
-  const provider = mockProvider({ id: "apicc", listCatalogOffers: async () => [waOffer(10, "CNY")] });
+  const provider = mockProvider({ id: "apicc", listCatalogOffers: async () => [{ ...waOffer(10, "CNY"), numberType: "virtual", cardType: "first-time", operatorLabel: "United States (virtual)" }] });
   const pricing = new PricingService({ markupPercent: 20, apiccCnyUsdRate: 0.14, providerForServer: () => provider });
   const quote = await pricing.quoteBuyPrice({ serverId: "global", serviceId: "whatsapp", countryCode: "US" });
   expect(quote.price === 1.68 && quote.source === "live", `got ${JSON.stringify(quote)}`);

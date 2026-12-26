@@ -3,7 +3,7 @@ import Logo from "@/components/Logo";
 
 const POINTS = [
   { t: "Live catalog", d: "Current services, countries, stock and prices from the provider — one search covers them all." },
-  { t: "Four servers", d: "Real Sim, API Server, Area Code and Global OTP under one wallet." },
+  { t: "Five servers + All in One", d: "LTR 1, LTR 2, STR 1, STR 2 and Global OTP — combined in All in One, under one wallet." },
   { t: "Codes in seconds", d: "Buy a number and the SMS code lands on your dashboard instantly." },
   { t: "No KYC", d: "Email only. No ID documents, no waiting." },
 ];

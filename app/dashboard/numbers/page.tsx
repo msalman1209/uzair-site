@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
-import { fmt } from "@/lib/format";
+import { fmt, formatRemaining } from "@/lib/format";
+import { serverById } from "@/lib/servers";
 function copy(text: string, setCopied: (s: string) => void, label: string) { navigator.clipboard?.writeText(text).then(() => setCopied(label)).catch(() => setCopied(label)); }
 export default function Numbers() {
-  const { activations, cancelActivation, simulateSms, setNotify } = useStore();
+  const { activations, cancelActivation, simulateSms, setNotify, demoMode } = useStore();
   const [copied, setCopied] = useState(""); const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, []);
   useEffect(() => { if (copied) { const t = setTimeout(() => setCopied(""), 2000); return () => clearTimeout(t); } }, [copied]);
@@ -33,15 +34,19 @@ export default function Numbers() {
             <svg className="h-7 w-7" fill="none" viewBox="0 0 24 24" strokeWidth={1.6} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" /></svg>
           </span>
           <p className="mt-4 font-display text-lg font-bold tracking-tight">No numbers yet</p>
-          <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-slate-500">Buy your first number — the SMS code will land on its card within seconds (demo).</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-slate-500">Buy your first number — the SMS code will land on its card when it arrives.</p>
           <Link href="/dashboard/buy" className="btn-primary mt-5">Buy a number</Link>
         </div>
       ) : null}
 
       <div className="grid items-start gap-5 lg:grid-cols-2">
         {activations.map(a => {
-          const secs = remaining(a); const mm = Math.floor(secs / 60); const ss = String(secs % 60).padStart(2, "0");
-          const pct = Math.min(100, Math.max(0, (secs / (20 * 60)) * 100));
+          const secs = remaining(a);
+          // Progress over the activation's real window (createdAt →
+          // expiresAt): days-long rentals and simulated 20-minute
+          // numbers both render correctly.
+          const windowMs = Math.max(1, a.expiresAt - a.createdAt);
+          const pct = Math.min(100, Math.max(0, ((a.expiresAt - Date.now()) / windowMs) * 100));
           const statusBadge = a.status === "received" ? <span className="badge-emerald">✓ Code received</span>
             : a.status === "listening" ? <span className="badge-amber"><span className="live-dot h-1.5 w-1.5 rounded-full bg-amber-500" /> Listening…</span>
             : a.status === "cancelled" ? <span className="badge-red">Cancelled</span>
@@ -55,7 +60,7 @@ export default function Numbers() {
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 font-display text-sm font-bold text-indigo-700 ring-1 ring-inset ring-indigo-600/10">{a.service.charAt(0)}</span>
                   <div className="min-w-0">
                     <p className="truncate font-display font-bold tracking-tight text-slate-900">{a.service}</p>
-                    <p className="truncate text-xs text-slate-400">{a.serverName} · {a.country}</p>
+                    <p className="truncate text-xs text-slate-400">{a.serverName || serverById(a.server).name} · {a.country}</p>
                   </div>
                 </div>
                 {statusBadge}
@@ -76,17 +81,17 @@ export default function Numbers() {
                 ) : (
                   <p className="relative mt-1 font-mono text-3xl font-extrabold tracking-[0.22em] text-slate-700">––– –––</p>
                 )}
-                <p className="relative mt-1.5 text-xs text-slate-400">{a.code ? "Enter this code in the app to finish verification." : "Waiting for the SMS — a demo code arrives automatically in a few seconds."}</p>
+                <p className="relative mt-1.5 text-xs text-slate-400">{a.code ? "Enter this code in the app to finish verification." : demoMode ? "Waiting for the SMS — a demo code arrives automatically in a few seconds." : "Waiting for the SMS to arrive on this number."}</p>
               </div>
 
               {(a.status === "listening" || a.status === "received") && (
                 <div className="mt-4">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-500">Expires in <strong className="text-slate-900">{mm}:{ss}</strong></span>
+                    <span className="font-medium text-slate-500">Expires in <strong className="text-slate-900">{formatRemaining(a.expiresAt - Date.now())}</strong></span>
                     <span className="text-slate-400">{Math.round(pct)}% of window left</span>
                   </div>
                   <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                    <div className={`h-full rounded-full transition-all duration-1000 ${secs < 120 ? "bg-red-500" : secs < 300 ? "bg-amber-400" : "bg-emerald-500"}`} style={{ width: `${pct}%` }} />
+                    <div className={`h-full rounded-full transition-all duration-1000 ${pct < 10 ? "bg-red-500" : pct < 25 ? "bg-amber-400" : "bg-emerald-500"}`} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
               )}
@@ -101,14 +106,14 @@ export default function Numbers() {
                 {a.code && <button onClick={() => copy(a.code!, setCopied, a.code!)} className="btn-outline !px-3 !py-2">Copy code</button>}
                 <button onClick={() => copy(a.apiLink, setCopied, a.apiLink)} className="btn-outline !px-3 !py-2">Copy API link</button>
                 {a.status === "listening" && <button onClick={async () => { try { await simulateSms(a.id); setNotify("Demo SMS simulated — code delivered."); } catch { setNotify("Could not deliver the demo SMS — please try again."); } }} className="btn-success">Simulate incoming SMS</button>}
-                {a.status === "listening" && !a.code && <button onClick={async () => { if (a.refundable) { try { await cancelActivation(a.id); setNotify(`Activation cancelled — ${fmt(a.price)} refunded to your wallet.`); } catch { setNotify("Cancellation failed — please try again."); } } else { setNotify(`${a.serverName} numbers are non-refundable, so this activation cannot be cancelled.`); } }} className="btn-danger-outline">Cancel{a.refundable ? " & refund" : ""}</button>}
+                {a.status === "listening" && !a.code && <button onClick={async () => { if (a.refundable) { try { await cancelActivation(a.id); setNotify(`Activation cancelled — ${fmt(a.price)} refunded to your wallet.`); } catch { setNotify("Cancellation failed — please try again."); } } else { setNotify(`No automatic refund on ${a.serverName || serverById(a.server).name} — cancellation is subject to provider/server rules, so this activation cannot be cancelled here.`); } }} className="btn-danger-outline">Cancel{a.refundable ? " & refund" : ""}</button>}
               </div>
               <p className="mt-3 truncate font-mono text-[11px] text-slate-400">API link: {a.apiLink}</p>
             </div>
           </div>);
         })}
       </div>
-      <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-400 ring-1 ring-inset ring-slate-200/70">Cancellation rules: numbers from the API Server and Real Sim servers are non-refundable. Other numbers with no code can be cancelled within the stated window for a wallet refund.</p>
+      <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-400 ring-1 ring-inset ring-slate-200/70">Cancellation rules: there is no automatic refund on any server. Cancellation and any refund are subject to the provider and server rules for that number; where the backend marks a number refundable, cancelling with no code refunds to your wallet.</p>
     </div>
   );
 }

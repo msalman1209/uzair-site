@@ -13,7 +13,7 @@
 //      GET /api/v1/profile/info, prices via GET /api/v1/app/cate +
 //      POST /api/v1/app/list) and prints the balance plus a sample of live
 //      provider prices with our customer price (PRICE_MARKUP_PERCENT,
-//      default 20; api.cc CNY converted with APICC_CNY_USD_RATE). It NEVER
+//      default 20; api.cc CNY converted with the live FX rate). It NEVER
 //      rents/buys a number, so it cannot spend any provider balance. Endpoints are the
 //      real ones from the docs pages (https://icksms.com/app/apidoc and
 //      https://api.cc/user/account/apiDocs); they live in
@@ -32,6 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { customerPriceForProviderPrice, providerPriceToUsd } from "../src/services/pricingMath.ts";
+import { ApiccFxService } from "../src/services/fx.ts";
 
 const backendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const envPath = path.join(backendDir, ".env");
@@ -53,7 +54,7 @@ const env = parseEnv(envPath);
 // Env var names, built from parts so there is no ambiguity about spelling.
 const ICK_KEY_NAME = ["ICK", "SMS_API_KEY"].join("");
 const ICK_URL_NAME = ["ICK", "SMS_BASE_URL"].join("");
-const smsProvider = env.SMS_PROVIDER || "simulated";
+const smsProvider = env.SMS_PROVIDER || "(not set — per-server defaults: ltr1/global=apicc, ltr2/str1/str2=icksms)";
 const icksmsBaseUrl = env[ICK_URL_NAME] || "https://icksms.com";
 const icksmsKeySet = Boolean(env[ICK_KEY_NAME]);
 const apiccBaseUrl = env.APICC_BASE_URL || "https://api.cc";
@@ -68,6 +69,14 @@ function envNumber(name, fallback, isValid) {
 const markupPercent = envNumber("PRICE_MARKUP_PERCENT", 20, (v) => v >= 0 && v <= 1000);
 const apiccCnyUsdRate = envNumber("APICC_CNY_USD_RATE", 0.14, (v) => v > 0 && v <= 10);
 const debugFlag = process.argv.includes("--debug");
+// Live CNY->USD FX (Frankfurter/ECB -> open.er-api, ~6h cache in the
+// backend; this script fetches once). APICC_FX_LIVE=0 = env rate only.
+const fxService = new ApiccFxService({
+  liveEnabled: !["0", "false", "no", "off"].includes((env.APICC_FX_LIVE || "").trim().toLowerCase()),
+  envRate: apiccCnyUsdRate,
+});
+const fx = await fxService.getRate();
+const effectiveCnyUsdRate = fx.rate;
 
 /**
  * Print the adapter's raw price sample (diagnosis for 0 priced combos).
@@ -117,8 +126,8 @@ function printPriceSample(providerName, entries) {
   }
   console.log(`${providerName} live price sample (provider cost -> USD -> customer price at +${markupPercent}%):`);
   for (const e of sample) {
-    const usd = providerPriceToUsd(e.providerPrice, e.currency, apiccCnyUsdRate);
-    const customer = customerPriceForProviderPrice(e, markupPercent, apiccCnyUsdRate);
+    const usd = providerPriceToUsd(e.providerPrice, e.currency, effectiveCnyUsdRate);
+    const customer = customerPriceForProviderPrice(e, markupPercent, effectiveCnyUsdRate);
     console.log(
       `  ${e.serviceName} (${e.countryCode}): ${e.providerPrice} ${e.currency} -> $${usd.toFixed(4)} -> customer $${customer.toFixed(2)}${typeof e.stock === "number" ? ` (stock ${e.stock})` : ""}`,
     );
@@ -128,12 +137,15 @@ function printPriceSample(providerName, entries) {
 console.log("Provider check (icksms + api.cc, read-only)");
 console.log(`  .env: ${fs.existsSync(envPath) ? envPath : "MISSING — copy .env.example to .env first"}`);
 console.log(`  SMS_PROVIDER: ${smsProvider}`);
-console.log(`  SMS_PROVIDER_REAL_SIM: ${env.SMS_PROVIDER_REAL_SIM || "(default)"}`);
-console.log(`  SMS_PROVIDER_API: ${env.SMS_PROVIDER_API || "(default)"}`);
-console.log(`  SMS_PROVIDER_AREA_CODE: ${env.SMS_PROVIDER_AREA_CODE || "(default)"}`);
+console.log(`  SMS_PROVIDER_LTR1: ${env.SMS_PROVIDER_LTR1 || "(legacy/default)"}`);
+console.log(`  SMS_PROVIDER_LTR2: ${env.SMS_PROVIDER_LTR2 || "(legacy/default)"}`);
+console.log(`  SMS_PROVIDER_STR1: ${env.SMS_PROVIDER_STR1 || "(legacy/default)"}`);
+console.log(`  SMS_PROVIDER_STR2: ${env.SMS_PROVIDER_STR2 || "(legacy/default)"}`);
 console.log(`  SMS_PROVIDER_GLOBAL: ${env.SMS_PROVIDER_GLOBAL || "(default)"}`);
+console.log(`  legacy SMS_PROVIDER_REAL_SIM/API/AREA_CODE: ${env.SMS_PROVIDER_REAL_SIM || "-"} / ${env.SMS_PROVIDER_API || "-"} / ${env.SMS_PROVIDER_AREA_CODE || "-"}`);
 console.log(`  PRICE_MARKUP_PERCENT: ${markupPercent}`);
-console.log(`  APICC_CNY_USD_RATE: ${apiccCnyUsdRate}`);
+console.log(`  APICC_CNY_USD_RATE (env fallback): ${apiccCnyUsdRate}`);
+console.log(`  CNY->USD FX rate in use: ${fx.rate} (source: ${fx.source}, fetched: ${fx.fetchedAt ?? "env fallback"}, live: ${fx.liveEnabled ? "on" : "off"})`);
 console.log(`  ${ICK_URL_NAME}: ${icksmsBaseUrl}`);
 console.log(`  ${ICK_KEY_NAME}: ${icksmsKeySet ? "set" : "NOT SET"}`);
 console.log(`  APICC_BASE_URL: ${apiccBaseUrl}`);
@@ -147,7 +159,7 @@ if (!icksmsKeySet) {
   console.log("\nicksms: not configured — no icksms API key found in backend/.env.");
   console.log("  1. Log in at https://icksms.com, open the API docs page (https://icksms.com/app/apidoc), find the \"你的 API Key\" card and click \"Generate / Reset\".");
   console.log(`  2. Paste the key as ${ICK_KEY_NAME}=... in backend/.env (on your own PC only — never share it).`);
-  console.log("  3. Set SMS_PROVIDER=icksms (or a per-server override) and restart the backend.");
+  console.log("  3. Leave SMS_PROVIDER blank for live defaults (ltr2/str1/str2=icksms), or set per-server overrides, and restart the backend.");
   console.log("  4. Run this script again.");
 } else {
   configuredCount++;
@@ -174,7 +186,7 @@ if (!apiccKeySet) {
   console.log("\napi.cc: not configured — no api.cc API token found in backend/.env.");
   console.log("  1. Log in at https://api.cc, open Personal Center -> API Settings and generate/view your API Token.");
   console.log("  2. Paste the token as APICC_API_KEY=... in backend/.env (on your own PC only — never share it).");
-  console.log("  3. Set SMS_PROVIDER=apicc (or a per-server override) and restart the backend.");
+  console.log("  3. Leave SMS_PROVIDER blank for live defaults (ltr1/global=apicc), or set per-server overrides, and restart the backend.");
   console.log("  4. Run this script again.");
 } else {
   configuredCount++;

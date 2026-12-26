@@ -426,8 +426,10 @@ await test("debugPriceSample shows raw market shape without leaking the key", as
 await test("listCatalogOffers: real live shape yields dynamic offers > 0", async () => {
   fetchHandler = async () => jsonResponse(marketPayload());
   const offers = await provider().listCatalogOffers();
-  expect(offers.length === 6, `offers=${JSON.stringify(offers)}`);
-  const wa = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
+  expect(offers.length === 8, `variant offers=${JSON.stringify(offers)}`);
+  const wa = offers.filter((o) => o.serviceId === "whatsapp" && o.countryCode === "US").sort((a, b) => a.providerPrice - b.providerPrice)[0];
+  expect(wa.carrierLabel === "T-Mobile" && wa.numberType === "physical" && wa.durationLabel === "2-10 days", `wa variant=${JSON.stringify(wa)}`);
+  expect(offers.some((o) => o.carrierLabel === "Verizon"), "Verizon row retained for STR 2");
   expect(wa && wa.providerPrice === 0.45 && wa.stock === 4 && wa.providerItemRef === "wa-usa-2d", `wa=${JSON.stringify(wa)}`);
   const chatgpt = offers.find((o) => o.serviceId === "openai-chatgpt" && o.countryCode === "US");
   expect(chatgpt && chatgpt.serviceName === "OpenAI / ChatGPT" && chatgpt.providerPrice === 0.15, `chatgpt=${JSON.stringify(chatgpt)}`);

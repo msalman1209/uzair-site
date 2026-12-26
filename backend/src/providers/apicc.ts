@@ -1,14 +1,27 @@
 import { config } from "../config";
 import {
+  carrierLabelFor,
   countryMatches,
   isSupportListing,
   normalizeCountry,
   normalizeService,
+  numberTypeFor,
   serviceNameMatches,
   servicePopularityRank,
   toServiceSlug,
 } from "./catalogNormalize";
-import type { NumberProvider, ProviderCatalogOffer, ProviderSms, RentNumberInput, RentedNumber } from "./types";
+import { parseProviderPrefixes } from "./prefixParse";
+import type {
+  CardType,
+  ListPrefixesInput,
+  NumberProvider,
+  ProviderCatalogOffer,
+  ProviderPrefix,
+  ProviderSms,
+  RentNumberInput,
+  RentedNumber,
+  ValiditySelection,
+} from "./types";
 import { ProviderError, type ProviderErrorKind } from "./types";
 
 /**
@@ -29,7 +42,7 @@ import { ProviderError, type ProviderErrorKind } from "./types";
  *   example, so balance/prices are IMPLIED CNY. getBalance() returns the
  *   raw number and rentNumber() reports the app price as-is; only the
  *   customer-price calculation in services/pricing.ts converts CNY to USD,
- *   using the operator-maintained APICC_CNY_USD_RATE setting. The admin
+ *   using the live FX rate (services/fx.ts; APICC_CNY_USD_RATE fallback). The admin
  *   endpoint labels the unit "CNY" with this caveat in its note. Note this
  *   differs from icksms, whose amounts are USDT — `provider_price` on an
  *   api.cc activation is therefore NOT USDT.
@@ -37,11 +50,19 @@ import { ProviderError, type ProviderErrorKind } from "./types";
  *   GET /api/v1/profile/info.
  * - Countries are "categories": GET /api/v1/app/cate (e.g. id 2 = US,
  *   id 3 = Canada). Services per category: POST /api/v1/app/list.
- * - Buy: POST /api/v1/buy/create. The response has NO charged-amount
- *   field — the provider cost is the app `price` from app/list. Duplicate
- *   submits are rejected for ~1 minute ("do not resubmit order"), so a
- *   buy must never be blindly retried. (POST /api/v1/buy/deferred exists
- *   for async allocation; we do not use it.)
+ *   Category names carry the number type (美国(实卡) physical /
+ *   美国(虚拟卡) virtual) — LTR 1 scopes physical US, Global virtual US,
+ *   other countries as-is on both. app/list `type` 1 = first-time card,
+ *   type 3 = renewal card; both are fetched as offer variants.
+ * - Buy: POST /api/v1/buy/create {num, app_id, type, prefix?, expiry?}.
+ *   Combo bundles send multi-project app_ids for one number. Prefix
+ *   targeting is a comma string; expiry bucket 0 = random, 3 = 15-30 days.
+ *   Prefix options: POST /api/v1/buy/prefix {app_id, type, expiry}.
+ *   The response has NO charged-amount field — the provider cost is the
+ *   app `price` from app/list. Duplicate submits are rejected for
+ *   ~1 minute ("do not resubmit order"), so a buy must never be blindly
+ *   retried. (POST /api/v1/buy/deferred exists for async allocation; we
+ *   do not use it.)
  * - SMS/code: GET https://api.cc/api/record?token=<per-number token> uses
  *   the PER-NUMBER token from the buy response, NOT the account token.
  *   `data.code` is the full SMS TEXT (the OTP is extracted by regex). The
@@ -76,8 +97,10 @@ export const ENDPOINTS = {
   countries: "/api/v1/app/cate",
   /** POST /api/v1/app/list — services for a category {cate_id, type, name?}. */
   services: "/api/v1/app/list",
-  /** POST /api/v1/buy/create — {num, app_id, type}. */
+  /** POST /api/v1/buy/create — {num, app_id|app_ids, type, prefix?, expiry?}. */
   rentNumber: "/api/v1/buy/create",
+  /** POST /api/v1/buy/prefix — {app_id, type, expiry} prefix stock options. */
+  prefixes: "/api/v1/buy/prefix",
   /** GET /api/record?token=<per-number token> — SMS text, no account auth. */
   getSms: "/api/record",
   /** POST /api/v1/order/api — {ordernum} -> per-number records for an order. */
@@ -91,8 +114,23 @@ const REQUEST_TIMEOUT_MS = 10_000;
  * conservative: ~150ms between calls, never burst.
  */
 const MIN_CALL_GAP_MS = 150;
-/** app/list `type` 1 = First-time Purchase Card (what we rent). */
+/** app/list / buy `type` 1 = First-time Purchase Card. */
 const APP_TYPE_FIRST_PURCHASE = 1;
+/** app/list / buy `type` 3 = Renewal Card. */
+const APP_TYPE_RENEWAL = 3;
+
+export function appTypeForCardType(cardType: CardType | null | undefined): number {
+  return cardType === "renewal" ? APP_TYPE_RENEWAL : APP_TYPE_FIRST_PURCHASE;
+}
+
+export function cardTypeForAppType(type: number): CardType {
+  return type === APP_TYPE_RENEWAL ? "renewal" : "first-time";
+}
+
+/** Buy/prefix `expiry` bucket: 0 = random validity, 3 = 15-30 days. */
+export function expiryBucketFor(validity: ValiditySelection | undefined): number {
+  return validity === "15-30" ? 3 : 0;
+}
 
 /**
  * Activation-id encoding. getSms needs the PER-NUMBER token (for
@@ -173,6 +211,22 @@ function parseExpiry(v: unknown): number | null {
 /** Dynamic country identity for an api.cc category name. */
 function countryForCategoryName(name: string) {
   return normalizeCountry(name);
+}
+
+/**
+ * Customer-facing operator label for a category: the category type for
+ * physical/virtual categories ("United States (physical)"), otherwise the
+ * country name. A Latin category name with extra operator words is kept
+ * as the provider wrote it. Never invent an operator.
+ */
+function operatorLabelForCategory(categoryName: string): string | null {
+  const country = countryForCategoryName(categoryName);
+  const numberType = numberTypeFor(categoryName);
+  const carrier = carrierLabelFor(categoryName);
+  if (carrier) return carrier;
+  if (country && numberType !== "unknown") return `${country.name} (${numberType})`;
+  if (/[a-z]/i.test(categoryName) && categoryName.trim().length > 2) return categoryName.trim();
+  return country?.name ?? null;
 }
 function isoCodeForCategoryName(name: string): string | null {
   return countryForCategoryName(name)?.code ?? null;
@@ -394,8 +448,8 @@ export class ApiCcProvider implements NumberProvider {
     return parseCategories(data);
   }
 
-  private async fetchApps(cateId: number, name?: string): Promise<AppItem[]> {
-    const body: Record<string, unknown> = { cate_id: cateId, type: APP_TYPE_FIRST_PURCHASE };
+  private async fetchApps(cateId: number, type: number = APP_TYPE_FIRST_PURCHASE, name?: string): Promise<AppItem[]> {
+    const body: Record<string, unknown> = { cate_id: cateId, type };
     if (name) body.name = name;
     const data = await this.request<unknown>(ENDPOINTS.services, { method: "POST", body });
     return parseApps(data);
@@ -441,28 +495,34 @@ export class ApiCcProvider implements NumberProvider {
   }
 
   /**
-   * Dynamic catalog offers for services/pricing.ts: every api.cc category
-   * and app, normalized (Chinese categories, name_en first, Chinese
-   * suffixes/notes stripped), cheapest in-stock app per service/country.
-   * Prices are implied CNY; pricing converts with APICC_CNY_USD_RATE.
-   * Support/price-issue listings are not services and are excluded.
+   * Dynamic catalog offer variants for services/pricing.ts: every api.cc
+   * category and app, for BOTH card types (type 1 first-time, type 3
+   * renewal), normalized (Chinese categories, name_en first, Chinese
+   * suffixes/notes stripped). Category physical/virtual type and operator
+   * label ride on each offer; pricing scopes LTR 1 (physical US + other
+   * countries) vs Global (virtual US + other countries) and dedupes exact
+   * variants to the cheapest. Prices are implied CNY; pricing converts
+   * with the live FX rate. Support/price-issue listings are excluded.
+   * Calls per refresh: 1 category list + 2 app lists per category
+   * (app/list limit 24/60s; the catalog cache is ~5 minutes).
    */
   async listCatalogOffers(): Promise<ProviderCatalogOffer[]> {
     const categories = await this.fetchCategories();
-    const cheapest = new Map<string, ProviderCatalogOffer>();
+    const offers: ProviderCatalogOffer[] = [];
     for (const category of categories) {
       const country = countryForCategoryName(category.name);
       if (!country) continue;
-      const apps = await this.fetchApps(category.id);
-      for (const app of apps) {
-        if (app.num <= 0 || !Number.isFinite(app.price) || app.price <= 0) continue;
-        if (isSupportListing(app.name) || isSupportListing(app.name_en)) continue;
-        const service = normalizeService(app.name, app.name_en);
-        if (!service) continue;
-        const key = `${service.id}|${country.code}`;
-        const existing = cheapest.get(key);
-        if (!existing || app.price < existing.providerPrice) {
-          cheapest.set(key, {
+      const numberType = numberTypeFor(category.name);
+      const operatorLabel = operatorLabelForCategory(category.name);
+      const carrierLabel = carrierLabelFor(category.name);
+      for (const type of [APP_TYPE_FIRST_PURCHASE, APP_TYPE_RENEWAL]) {
+        const apps = await this.fetchApps(category.id, type);
+        for (const app of apps) {
+          if (app.num <= 0 || !Number.isFinite(app.price) || app.price <= 0) continue;
+          if (isSupportListing(app.name) || isSupportListing(app.name_en)) continue;
+          const service = normalizeService(app.name, app.name_en);
+          if (!service) continue;
+          offers.push({
             serviceId: service.id,
             serviceName: service.name,
             countryCode: country.code,
@@ -474,17 +534,44 @@ export class ApiCcProvider implements NumberProvider {
             validityLabel: null,
             minDays: null,
             maxDays: null,
+            carrierLabel,
+            numberType,
+            operatorLabel,
+            cardType: cardTypeForAppType(type),
+            durationLabel: null,
           });
         }
       }
     }
-    return [...cheapest.values()].sort(
+    return offers.sort(
       (a, b) =>
         servicePopularityRank(a.serviceId) - servicePopularityRank(b.serviceId) ||
         (b.stock ?? -1) - (a.stock ?? -1) ||
         a.serviceName.localeCompare(b.serviceName) ||
-        a.countryName.localeCompare(b.countryName),
+        a.countryName.localeCompare(b.countryName) ||
+        a.providerPrice - b.providerPrice,
     );
+  }
+
+  /**
+   * Prefix options with stock for one app:
+   * POST /api/v1/buy/prefix {app_id, type, expiry}. Parsed loosely;
+   * geographic enrichment happens in services/pricing.ts.
+   */
+  async listPrefixes(input: ListPrefixesInput): Promise<ProviderPrefix[]> {
+    const appId = Number(input.providerItemRef);
+    if (!Number.isFinite(appId)) {
+      throw new ProviderError("bad_request", 400, "api.cc prefix options need a catalog item");
+    }
+    const data = await this.request<unknown>(ENDPOINTS.prefixes, {
+      method: "POST",
+      body: {
+        app_id: appId,
+        type: appTypeForCardType(input.cardType),
+        expiry: expiryBucketFor(input.validity),
+      },
+    });
+    return parseProviderPrefixes(data);
   }
 
   /**
@@ -550,15 +637,44 @@ export class ApiCcProvider implements NumberProvider {
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {
-    let appId: number;
-    let appPrice: number | null = input.expectedProviderPrice ?? null;
+    const [first] = await this.rentNumbers({ ...input, quantity: 1 });
+    if (!first) {
+      throw new ProviderError("no_stock", 409, "api.cc issued no number for this order");
+    }
+    return first;
+  }
 
-    if (input.providerItemRef) {
+  /**
+   * Rent `quantity` numbers of one exact app (or one combo number for
+   * multi-project app_ids) in a single buy/create call. Card type maps to
+   * `type` (1 first-time / 3 renewal), validity to the `expiry` bucket
+   * (0 random / 3 = 15-30 days), area-code targeting to the comma-string
+   * `prefix`. May return fewer than `num` when partially fulfilled; the
+   * caller charges only for issued numbers.
+   */
+  async rentNumbers(input: RentNumberInput): Promise<RentedNumber[]> {
+    const type = appTypeForCardType(input.cardType);
+    const comboRefs = (input.comboProviderItemRefs ?? []).filter(Boolean);
+    let appPrice: number | null = input.expectedProviderPrice ?? null;
+    const body: Record<string, unknown> = {
+      num: comboRefs.length ? 1 : Math.max(1, Math.min(20, Math.floor(input.quantity ?? 1))),
+      type,
+      expiry: expiryBucketFor(input.validity),
+    };
+
+    if (comboRefs.length) {
+      const appIds = comboRefs.map((ref) => Number(ref));
+      if (appIds.some((id) => !Number.isFinite(id))) {
+        throw new ProviderError("bad_request", 400, "Invalid api.cc combo item reference");
+      }
+      body.app_ids = appIds;
+    } else if (input.providerItemRef) {
       // Exact item quoted from the cached dynamic catalog.
-      appId = Number(input.providerItemRef);
+      const appId = Number(input.providerItemRef);
       if (!Number.isFinite(appId)) {
         throw new ProviderError("bad_request", 400, "Invalid api.cc catalog item reference");
       }
+      body.app_id = appId;
     } else {
       // Resolve across every category for the country (e.g. US physical
       // and virtual), using the same normalization as catalog pricing.
@@ -570,7 +686,7 @@ export class ApiCcProvider implements NumberProvider {
       const wantedId = input.serviceId || toServiceSlug(input.service);
       const candidates: AppItem[] = [];
       for (const category of matchingCategories) {
-        const apps = await this.fetchApps(category.id);
+        const apps = await this.fetchApps(category.id, type);
         candidates.push(
           ...apps.filter(
             (a) =>
@@ -585,40 +701,52 @@ export class ApiCcProvider implements NumberProvider {
         throw new ProviderError("no_stock", 409, `api.cc has no ${input.service} numbers for ${input.countryCode} right now`);
       }
       candidates.sort((a, b) => a.price - b.price);
-      appId = candidates[0].id;
+      body.app_id = candidates[0].id;
       appPrice = candidates[0].price;
     }
 
-    // Buy one. NOTE: buy/create has ~1-minute duplicate-submit
-    // protection and no idempotency key, so this call is never retried
-    // automatically — a failure surfaces to the caller as-is.
+    const prefixes = [...new Set((input.areaCodes ?? []).map((a) => a.replace(/\D/g, "")).filter(Boolean))];
+    if (prefixes.length > 0) body.prefix = prefixes.join(",");
+
+    // Buy. NOTE: buy/create has ~1-minute duplicate-submit protection and
+    // no idempotency key, so this call is never retried automatically — a
+    // failure surfaces to the caller as-is.
     const data = asRecord(
-      await this.request<unknown>(ENDPOINTS.rentNumber, {
-        method: "POST",
-        body: { num: 1, app_id: appId, type: APP_TYPE_FIRST_PURCHASE },
-      }),
+      await this.request<unknown>(ENDPOINTS.rentNumber, { method: "POST", body }),
     );
     const list = Array.isArray(data.list) ? data.list : [];
-    const first = asRecord(list[0]);
     const ordernum = pickField(data, ["ordernum", "order_num", "orderNo"]);
-    const tel = pickField(first, ["tel", "number", "phone"]);
-    const token = pickField(first, ["token"]);
-    if (
-      (typeof ordernum !== "string" && typeof ordernum !== "number") ||
-      (typeof tel !== "string" && typeof tel !== "number") ||
-      typeof token !== "string" ||
-      !token
-    ) {
-      throw new ProviderError("unavailable", 502, "api.cc buy response did not include an order number, phone number and token");
+    const rented: RentedNumber[] = [];
+    for (const entry of list) {
+      const item = asRecord(entry);
+      const tel = pickField(item, ["tel", "number", "phone"]);
+      const token = pickField(item, ["token"]);
+      if (
+        (typeof ordernum !== "string" && typeof ordernum !== "number") ||
+        (typeof tel !== "string" && typeof tel !== "number") ||
+        typeof token !== "string" ||
+        !token
+      ) {
+        continue;
+      }
+      rented.push({
+        providerActivationId: encodeActivationId(String(ordernum), token),
+        number: String(tel),
+        expiresAt: parseExpiry(item.end_time),
+        // No charged-amount field in the buy response: the provider cost
+        // is the quoted app price from app/list (implied CNY — see
+        // header). For a combo this is the summed bundle cost.
+        price: appPrice,
+      });
     }
-    return {
-      providerActivationId: encodeActivationId(String(ordernum), token),
-      number: String(tel),
-      expiresAt: parseExpiry(first.end_time),
-      // No charged-amount field in the buy response: the provider cost is
-      // the quoted app price from app/list (implied CNY — see header).
-      price: appPrice,
-    };
+    if (rented.length === 0) {
+      throw new ProviderError(
+        "unavailable",
+        502,
+        "api.cc buy response did not include an order number, phone number and token",
+      );
+    }
+    return rented;
   }
 
   async getSms(providerActivationId: string): Promise<ProviderSms> {

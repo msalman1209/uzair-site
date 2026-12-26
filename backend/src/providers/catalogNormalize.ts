@@ -19,6 +19,44 @@ export interface NormalizedService {
   name: string;
 }
 
+/**
+ * Carrier label carried by a provider country/category label, e.g.
+ * "USA T-Mobile" -> "T-Mobile", "USA Verizon" -> "Verizon",
+ * "UK-3UK" -> "3UK". Null when the label names no known carrier — never
+ * invent an operator.
+ */
+const CARRIER_PATTERNS: { match: RegExp; label: string }[] = [
+  { match: /t[\s-]?mobile/i, label: "T-Mobile" },
+  { match: /verizon/i, label: "Verizon" },
+  { match: /at\s*&\s*t|\batt\b/i, label: "AT&T" },
+  { match: /3uk/i, label: "3UK" },
+  { match: /vodafone/i, label: "Vodafone" },
+  { match: /\bee\b/i, label: "EE" },
+  { match: /\bo2\b/i, label: "O2" },
+  { match: /\bthree\b/i, label: "Three" },
+];
+
+export function carrierLabelFor(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  for (const { match, label } of CARRIER_PATTERNS) {
+    if (match.test(raw)) return label;
+  }
+  return null;
+}
+
+/**
+ * Physical vs virtual from a provider label: api.cc categories say
+ * 美国(实卡) physical / 美国(虚拟卡) virtual; icksms carrier rows are real
+ * SIMs. "unknown" when the label does not say — never guess.
+ */
+export function numberTypeFor(raw: string | undefined | null): "physical" | "virtual" | "unknown" {
+  if (!raw) return "unknown";
+  if (/虚拟|virtual|voip/i.test(raw)) return "virtual";
+  if (/实卡|physical|real\s*sim|non[\s-]?voip/i.test(raw)) return "physical";
+  if (carrierLabelFor(raw)) return "physical";
+  return "unknown";
+}
+
 const COUNTRY_NAMES: Record<string, string> = {
   US: "United States",
   GB: "United Kingdom",

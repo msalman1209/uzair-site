@@ -3,6 +3,12 @@ import { ApiCcProvider } from "./apicc";
 import { IckSmsProvider } from "./icksms";
 import { SimulatedNumberProvider } from "./simulated";
 import type { NumberProvider } from "./types";
+import {
+  PURCHASABLE_SERVER_IDS,
+  canonicalServerId,
+  type PurchasableServerId,
+  type ServerId,
+} from "../servers";
 
 /**
  * Provider registry — the multi-provider switchboard.
@@ -13,20 +19,87 @@ import type { NumberProvider } from "./types";
  *   3. Add its env vars to config.ts / .env.example.
  * No changes to routes, the database, or the frontend are needed.
  *
- * Per-server selection: each server (real-sim / api / area-code / global) can
- * use a different provider via SMS_PROVIDER_<SERVER> env vars; an empty value
- * falls back to the global SMS_PROVIDER (default "simulated").
+ * Per-server selection (Phase 1 servers ltr1/ltr2/str1/str2/global;
+ * all-in-one aggregates them and has no provider of its own). Resolution
+ * order for one server:
+ *   1. SMS_PROVIDER_LTR1 / _LTR2 / _STR1 / _STR2 / _GLOBAL
+ *   2. legacy vars: ltr2<-SMS_PROVIDER_REAL_SIM, ltr1<-SMS_PROVIDER_API,
+ *      str1/str2<-SMS_PROVIDER_AREA_CODE, global<-SMS_PROVIDER_GLOBAL
+ *   3. SMS_PROVIDER, only when explicitly set in the environment
+ *   4. server default: ltr1=apicc, ltr2=icksms, str1=icksms, str2=icksms,
+ *      global=apicc
+ * Legacy server ids (real-sim/api/area-code) canonicalize first, so stored
+ * activations and old clients keep resolving to the same provider.
  */
 
-import { SERVER_IDS, type ServerId } from "../servers";
-
-export { SERVER_IDS, type ServerId };
+export { SERVER_IDS, type ServerId } from "../servers";
 
 const factories: Record<string, () => NumberProvider> = {
   simulated: () => new SimulatedNumberProvider(),
   icksms: () => new IckSmsProvider(),
   apicc: () => new ApiCcProvider(),
 };
+
+/** Phase 1 default provider per purchasable server. */
+export const SERVER_DEFAULT_PROVIDER: Record<PurchasableServerId, string> = {
+  ltr1: "apicc",
+  ltr2: "icksms",
+  str1: "icksms",
+  str2: "icksms",
+  global: "apicc",
+};
+
+export interface ProviderEnvSelection {
+  /** New per-server vars. */
+  providerLtr1?: string;
+  providerLtr2?: string;
+  providerStr1?: string;
+  providerStr2?: string;
+  providerGlobal?: string;
+  /** Legacy per-server vars. */
+  providerRealSim?: string;
+  providerApi?: string;
+  providerAreaCode?: string;
+  /** Global SMS_PROVIDER value + whether it was explicitly set. */
+  smsProvider?: string;
+  smsProviderExplicit?: boolean;
+}
+
+/**
+ * Pure provider-id resolution for one server (exported for tests).
+ * `serverId` may be canonical or legacy; all-in-one/unknown resolve to the
+ * explicit global provider or simulated (it is never rented from directly).
+ */
+export function providerIdForServer(serverId: string, env: ProviderEnvSelection = config): string {
+  const canonical = canonicalServerId(serverId);
+  if (!canonical || canonical === "all-in-one") {
+    return env.smsProviderExplicit && env.smsProvider ? env.smsProvider : "simulated";
+  }
+  const specific =
+    canonical === "ltr1"
+      ? env.providerLtr1
+      : canonical === "ltr2"
+        ? env.providerLtr2
+        : canonical === "str1"
+          ? env.providerStr1
+          : canonical === "str2"
+            ? env.providerStr2
+            : env.providerGlobal;
+  if (specific && specific.trim()) return specific.trim();
+  const legacy =
+    canonical === "ltr2"
+      ? env.providerRealSim
+      : canonical === "ltr1"
+        ? env.providerApi
+        : canonical === "str1" || canonical === "str2"
+          ? env.providerAreaCode
+          : env.providerGlobal;
+  if (legacy && legacy.trim()) return legacy.trim();
+  if (env.smsProviderExplicit && env.smsProvider && env.smsProvider.trim()) {
+    return env.smsProvider.trim();
+  }
+  return SERVER_DEFAULT_PROVIDER[canonical];
+}
 
 /** Resolve a provider by id. Unknown ids warn and fall back to simulated. */
 export function resolveProvider(id: string): NumberProvider {
@@ -38,19 +111,9 @@ export function resolveProvider(id: string): NumberProvider {
   return factory();
 }
 
-/** Which provider rents numbers for one of our servers. */
+/** Which provider rents numbers for one of our servers (canonical or legacy id). */
 export function providerForServer(serverId: string): NumberProvider {
-  const override =
-    serverId === "real-sim"
-      ? config.providerRealSim
-      : serverId === "api"
-        ? config.providerApi
-        : serverId === "area-code"
-          ? config.providerAreaCode
-          : serverId === "global"
-            ? config.providerGlobal
-            : "";
-  return resolveProvider(override || config.smsProvider);
+  return resolveProvider(providerIdForServer(serverId));
 }
 
 export interface ProviderStatus {
@@ -68,8 +131,8 @@ export function listProviders(): ProviderStatus[] {
   });
 }
 
-export function providerStatusPerServer(): { server: ServerId; provider: string; configured: boolean; real: boolean }[] {
-  return SERVER_IDS.map((server) => {
+export function providerStatusPerServer(): { server: PurchasableServerId; provider: string; configured: boolean; real: boolean }[] {
+  return PURCHASABLE_SERVER_IDS.map((server) => {
     const p = providerForServer(server);
     return { server, provider: p.id, configured: p.isConfigured(), real: p.isReal };
   });

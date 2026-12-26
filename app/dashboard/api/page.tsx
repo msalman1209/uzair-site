@@ -12,7 +12,7 @@ export default function Api() {
     <div className="space-y-6">
       <div>
         <h1 className="page-title">API Access</h1>
-        <p className="page-sub">One key covers all four servers, so your panel, bot or script can buy numbers and read incoming codes on its own.</p>
+        <p className="page-sub">One key covers all five servers, so your panel, bot or script can buy numbers and read incoming codes on its own.</p>
       </div>
 
       <div className="card overflow-hidden">

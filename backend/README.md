@@ -83,18 +83,17 @@ npm run dev                        # http://localhost:3000
 | `MONGODB_URI` | `mongodb://127.0.0.1:27017/uzair-site` | MongoDB connection string (local mongod or Atlas) — see "Database" above |
 | `FRONTEND_URL` | `http://localhost:3000` | Allowed CORS origin, referral links |
 | `BACKEND_PUBLIC_URL` | `http://localhost:4000` | Base for per-number API links (`/a/<token>`) |
-| `SMS_PROVIDER` | `simulated` | `simulated` = random 6-digit codes, no real SMS; `icksms` = real icksms.com numbers; `apicc` = real api.cc numbers |
+| `SMS_PROVIDER` | (unset) | Explicit global provider for servers without an override: `simulated` = demo codes, no real SMS; `icksms`/`apicc` = real numbers. Unset = per-server defaults (ltr1/global `apicc`, ltr2/str1/str2 `icksms`) |
 | `SMS_PROVIDER_API_KEY` | (empty) | Legacy key slot for a future generic provider |
 | `ICKSMS_API_KEY` | (empty) | icksms customer-API key — generate it on the icksms dashboard API page; never share it |
 | `ICKSMS_BASE_URL` | `https://icksms.com` | icksms API domain |
 | `APICC_API_KEY` | (empty) | api.cc API token — generate/view it at Personal Center → API Settings; never share it |
 | `APICC_BASE_URL` | `https://api.cc` | api.cc API domain |
 | `PRICE_MARKUP_PERCENT` | `20` | Customer markup over live provider cost (provider $1.00 → customer $1.20 at 20) |
-| `APICC_CNY_USD_RATE` | `0.14` | Approximate CNY→USD rate for converting api.cc (yuan-implied) prices; keep current |
-| `SMS_PROVIDER_REAL_SIM` | (empty = `SMS_PROVIDER`) | Provider for the Real Sim server: `simulated` \| `icksms` \| `apicc` |
-| `SMS_PROVIDER_API` | (empty = `SMS_PROVIDER`) | Provider for the API Server: `simulated` \| `icksms` \| `apicc` |
-| `SMS_PROVIDER_AREA_CODE` | (empty = `SMS_PROVIDER`) | Provider for the Area Code server: `simulated` \| `icksms` \| `apicc` |
-| `SMS_PROVIDER_GLOBAL` | (empty = `SMS_PROVIDER`) | Provider for the Global OTP server: `simulated` \| `icksms` \| `apicc` |
+| `APICC_CNY_USD_RATE` | `0.14` | Env fallback CNY→USD rate for api.cc (yuan-implied) prices, used only before any live FX fetch succeeds |
+| `APICC_FX_LIVE` | `1` (on) | Live CNY→USD FX: Frankfurter/ECB then open.er-api, ~4s timeout each, ~6h cache, stale-on-error. `0` forces the env rate only |
+| `SMS_PROVIDER_LTR1` / `_LTR2` / `_STR1` / `_STR2` / `_GLOBAL` | (empty) | Provider per Phase 1 server: `simulated` \| `icksms` \| `apicc`. Resolution: new var → legacy var → explicit `SMS_PROVIDER` → server default |
+| `SMS_PROVIDER_REAL_SIM` / `_API` / `_AREA_CODE` | (empty) | Legacy vars, still honoured: ltr2←REAL_SIM, ltr1←API, str1/str2←AREA_CODE |
 
 ## Endpoints
 
@@ -144,65 +143,142 @@ A method with no address configured is not offered at all — no demo address is
 
 ### Catalog
 
-Fully dynamic (Muhammad's instruction 2026-12-26: "static data remove kero
-or sarea dynamic kero") — there are no static service/country/price lists.
+Fully dynamic — there are no static service/country/price lists. Servers
+(nextpva parity Phase 1) are scopes over provider offer **variants**
+(duration tier / carrier / card type / physical vs virtual), retained in
+full and deduped only when the exact variant repeats (cheapest wins):
+
+- `all-in-one` — merged offers from the five servers below, badged by
+  `serverId`/`serverName` on every offer; buys rent from the underlying server
+- `ltr1` LTR 1 - LowRate Line — api.cc physical US + other api.cc countries as-is
+- `ltr2` LTR 2 - Real SIM — icksms, all provider countries kept (US focus in UI)
+- `str1` STR 1 - USA Carrier 1 — icksms USA T-Mobile rows
+- `str2` STR 2 - USA Carrier 2 — icksms USA Verizon rows
+- `global` Global OTP — api.cc virtual US + other api.cc countries
+
+Legacy ids `real-sim`→ltr2, `api`→ltr1, `area-code`→str1 still resolve for
+provider selection and buys; stored activations keep their old server id
+and keep polling/cancelling via their stored provider.
+
 Per server, services + countries + stock + prices come from that server's
 provider (`listCatalogOffers()`), normalized server-side: icksms carrier
-countries ("USA T-Mobile" -> US, "UK-3UK" -> GB) and Chinese names
-(印度尼西亚 -> ID); api.cc Chinese categories (澳大利亚 -> AU, 印尼 -> ID,
-英国 -> GB, 香港 -> HK, 加拿大 -> CA, 美国(实卡)/(虚拟卡) -> US) and app
-names (`name_en` first, Chinese suffixes/notes stripped; support listings
-excluded). Unknown provider services/countries still flow through under
-their cleaned provider names — aliases are normalization, not an allow-list.
-Only our 4 server product definitions are static (`src/servers.ts`).
+countries ("USA T-Mobile" -> US + carrier T-Mobile, "USA Verizon",
+"UK-3UK" -> GB) and Chinese names (印度尼西亚 -> ID); api.cc Chinese
+categories (澳大利亚 -> AU, 美国(实卡) physical / 美国(虚拟卡) virtual)
+and app names (`name_en` first, Chinese suffixes/notes stripped; support
+listings excluded). api.cc first-time (type 1) and renewal (type 3) cards
+are both fetched as variants. Unknown provider services/countries still
+flow through under their cleaned provider names. Only the server product
+definitions are static (`src/servers.ts`); the US area-code dataset
+(`src/data/usAreaCodes.ts`) is geographic reference only (city/state/ZIP
+prefixes for the picker and state targeting — never stock).
 
 ```
 GET /api/catalog -> { servers, catalog, priceFormula }
+# servers: [{ id, name, tag, desc, validity, badge, refundable, features }]
+#   refundable is honest: true only when that server's provider is the
+#   simulated demo (real providers have no cancel/refund; no auto-refund).
 # catalog: { currency: "USD", servers: { <serverId>: {
 #   available, source: "live"|"simulated"|"unavailable", stale, updatedAt,
 #   serviceCount, countryCount, offerCount,
-#   services: [{ id, name, countries, offerCount }],
+#   services: [{ id, name, countries, offerCount, totalStock }],
 #   countries: [{ code, name, offerCount }],
-#   offers: [{ serviceId, serviceName, countryCode, countryName,
-#              price, stock, validityLabel?, minDays?, maxDays? }] } } }
-# Provider cost, currency, markup and provider item references
+#   offers: [{ offerId, serverId, serverName, serviceId, serviceName,
+#              countryCode, countryName, price, stock, validityLabel,
+#              minDays, maxDays, carrierLabel,
+#              numberType: "physical"|"virtual"|"unknown", operatorLabel,
+#              cardType: "first-time"|"renewal"|null, durationLabel }],
+#   capabilities: { quantityMax: 20, cardTypes, validityOptions:
+#     [{ id, label, surchargePercent }], areaCodePicker, combo, orderTypes,
+#     operatorPicker, countryPicker, durationPicker, targeting,
+#     targetingSurcharges: { statePercent, areaCodesPercent } } } } }
+# Provider cost/currency, markup, FX rate and provider item references
 # (icksms item_key / api.cc app_id) are never included (operator-only);
-# buys resolve the exact provider item server-side from
-# serverId + serviceId + countryCode.
+# buys resolve the exact provider item server-side from offerId (or
+# serverId + serviceId + countryCode + cardType).
+
+GET /api/catalog/prefixes?serverId=&offerId=&serviceId=&countryCode=
+  -> { supported, note, prefixes: [{ prefix, areaCode, city, state,
+       zipPrefixes: [], stock }] }
+# Provider prefix stock (icksms GET /api/v1/numbers/prefix-options?item_key=,
+# api.cc POST /api/v1/buy/prefix {app_id,type,expiry}), enriched with
+# city/state/ZIP-prefix reference data; unknown stays null/empty.
+# supported=false + honest note when no offer/provider prefix support.
+# Search/filtering is frontend-side.
 ```
 
-**Live pricing** (`src/services/pricing.ts`, Muhammad's decision 2026-12-26):
-the customer price is the provider's live cost converted to USD plus
-`PRICE_MARKUP_PERCENT` (default **20**), rounded to cents with a $0.10 minimum:
+**Live pricing** (`src/services/pricing.ts`): the customer price is the
+provider's live cost converted to USD plus `PRICE_MARKUP_PERCENT`
+(default **20**), rounded to cents with a $0.10 minimum:
 
-- icksms: `max($0.10, round2(cheapest in-stock tier USDT × 1.20))` (USDT = USD 1:1; tier fields are `price`/`available_count`)
-- api.cc: `max($0.10, round2(cheapest in-stock app CNY × APICC_CNY_USD_RATE × 1.20))`
+- icksms: `max($0.10, round2(tier USDT × 1.20))` (USDT = USD 1:1)
+- api.cc: `max($0.10, round2(app CNY × live FX × 1.20))`
+
+**Live FX** (`src/services/fx.ts`): CNY→USD from
+`https://api.frankfurter.app/latest?from=CNY&to=USD` (ECB), falling back
+to `https://open.er-api.com/v6/latest/CNY` (`rates.USD`); ~4s timeout
+each, no key, in-memory cache ~6h with single-flight, stale-on-error
+(last good rate), final fallback `APICC_CNY_USD_RATE` (default 0.14).
+`APICC_FX_LIVE=0` forces the env rate only. The rate is applied at
+catalog/quote/buy time (never baked into the offer cache) and is
+operator-only: regular users never see FX/cost; the admin Providers
+endpoint and `verify-provider` print rate + source + fetched time.
+
+**Surcharges** (shown = charged): validity 15-30 days **+10%** on LTR 1
+(and All-in-One LTR 1 offers/combos; api.cc `expiry` bucket 3, random = 0);
+STR state targeting **+20%** and custom area codes **+20%**, stacking.
 
 Provider catalogs are cached per provider for ~5 minutes with single-flight
-de-duplication (api.cc `app/list` allows 24/60s per token; icksms 20/s), so
-page loads never call a provider directly. The buy flow quotes from the
-same cached offers and rents the exact provider item quoted, so the charged
-price is the catalog price. Fallbacks are honest, never fake: simulated
-provider synthesizes demo offers through the same interface; real provider
-not configured → server unavailable (provider not called, no static
-fallback); configured but fetch fails → last good cache (stale), or with no
-cache the server is `available: false` and buys are blocked (503); no
-in-stock offer for a combination → buy blocked (409).
-`npm run verify-provider` prints a live dynamic-offer sample (provider cost
--> USD -> customer price) for each configured provider, plus a raw debug
-sample when matching returns zero.
+de-duplication (api.cc `app/list` allows 24/60s per token — both card
+types are fetched, 2 calls per category; icksms 20/s), so page loads never
+call a provider directly. Fallbacks are honest, never fake: simulated
+provider synthesizes demo variants through the same interface; real
+provider not configured → server unavailable (provider not called, no
+static fallback); configured but fetch fails → last good cache (stale), or
+with no cache the server is `available: false` and buys are blocked (503);
+no in-stock offer → buy blocked (409).
+`npm run verify-provider` prints config, the FX rate/source/fetched time,
+and a live dynamic-offer sample for each configured provider.
 
 ### Numbers (Bearer)
 
 ```
-POST /api/numbers/buy  { serviceId, countryCode, serverId } -> 201 { activation }
-                    # price computed server-side; 402 if balance is too low
+POST /api/numbers/buy  { serverId, offerId?, serviceId?, service?,
+                         countryCode?, quantity?, cardType?, validity?,
+                         areaCodes?, state?, comboServiceIds?, orderType?,
+                         serviceIds?, specificNumber?, expectedTotal? }
+  -> 201 { activations, activation, requestedQuantity, fulfilledQuantity,
+           chargedTotal, unitPrice, partialFailure }
+# Shown = charged (surcharges included). Quantity 1..20 uses the provider
+# quantity call where supported (icksms quantity+prefixes+min_quantity=1;
+# api.cc num+prefix/type/expiry), loop fallback otherwise; only fulfilled
+# numbers are charged, partialFailure is honest, zero fulfilled = error
+# with no charge. 402 if balance cannot cover the quoted total.
+# Combo (all-in-one/ltr1 only): api.cc multi-project app_ids, exactly 1
+# number, quote = sum of provider costs marked up once (+ validity).
+# Multiple (str2 only): one number per serviceIds entry; quantity is PER
+# SERVICE and services x quantity is capped at 20. unitPrice is the exact
+# unit for single/combo, the average per number for multiple.
+# Specific: orderType "specific" / specificNumber is never rented or
+# charged (400) — exact availability cannot be guaranteed.
+# expectedTotal: if the computed total differs by >$0.005 (e.g. FX moved),
+# 409 { error, code: "price_changed", currentTotal } before renting.
+# validity: "random" | "15-30" (also ">15"); cardType: "first-time" |
+# "renewal". areaCodes: ["262", ...] (provider prefixes also accepted);
+# state: "WI" or "Wisconsin" (resolved to its area codes; unresolvable
+# state = honest 400 before charge).
+POST /api/numbers/check-specific { serverId, phone, offerId?, serviceId?,
+                                   countryCode? }
+  -> { canGuarantee: false, exactAvailable: null, areaCode,
+       prefixStock, message }
 GET  /api/numbers      -> { activations } (newest first)
 GET  /api/numbers/:id  -> { activation }
-POST /api/numbers/:id/cancel       -> { activation, balance } (refundable + listening + no code only)
-POST /api/numbers/:id/simulate-sms -> { activation } (demo: delivers a 6-digit code now)
-# Auto-delivery: a listening activation older than 7s gets its code when read;
-# listening activations expire 20 minutes after purchase.
+POST /api/numbers/:id/cancel       -> { activation, balance } (refundable + listening + no code only;
+                                      real-provider activations are non-refundable)
+POST /api/numbers/:id/simulate-sms -> { activation } (demo code now; real: poll provider)
+# Expiry: expires_at is the provider rental end time when future (days for
+# long-term rentals) and polling continues until then; 20-minute fallback
+# for simulated / no-end-time rentals. Simulated codes auto-deliver after 7s.
 ```
 
 ### API keys (Bearer)
@@ -238,7 +314,7 @@ curl "http://localhost:4000/api/v1/numbers/<activation-id>/sms?api_key=npk_yourk
 ```
 GET /api/providers/status (Bearer) -> {
   providers: [{ id: "simulated"|"icksms"|"apicc", name, real, configured }],
-  servers: [{ server: "real-sim"|"api"|"area-code"|"global", provider, configured, real }],
+  servers: [{ server: "ltr1"|"ltr2"|"str1"|"str2"|"global", provider, configured, real }],
   icksms: { configured },
   apicc: { configured }
 }
@@ -253,7 +329,10 @@ GET /api/providers/admin (X-Admin-Key) -> {
     { id: "apicc", name: "api.cc", real: true, configured, connected,
       balance: <number|null>, balanceUnit: "CNY", error: <string|null>, baseUrl, note }
   ],
-  servers: [{ server, provider, configured, real }]
+  servers: [{ server, provider, configured, real }],
+  pricing: { markupPercent, apiccCnyUsdRate: <current rate>,
+             apiccFx: { rate, source: "frankfurter"|"open-er-api"|"env"|"stale",
+                        fetchedAt, liveEnabled } }
 }
 # Operator-only dashboard Providers section. Requires ADMIN_API_KEY; the
 # icksms balance is fetched live only when ICKSMS_API_KEY is configured and
@@ -266,12 +345,19 @@ GET /api/providers/admin (X-Admin-Key) -> {
 Number renting is provider-agnostic. `src/providers/` holds the system:
 
 - `providers/types.ts` — the `NumberProvider` interface every provider
-  implements (`getBalance`, `listServices`, `listCountries`, `rentNumber`,
-  `getSms`, `cancelActivation`) plus the typed `ProviderError`.
+  implements (`getBalance`, `listServices`, `listCountries`,
+  `listCatalogOffers`, `rentNumber`, optional `rentNumbers` quantity/combo
+  and `listPrefixes`, `getSms`, `cancelActivation`) plus `ProviderError`.
 - `providers/registry.ts` — the registry. `providerForServer(serverId)`
-  picks the provider for each server from `SMS_PROVIDER_<SERVER>` env vars,
-  falling back to the global `SMS_PROVIDER`.
-- `providers/simulated.ts` — the demo provider (random codes, no real SMS).
+  resolves new env var → legacy var → explicit `SMS_PROVIDER` → server
+  default (ltr1/global apicc, ltr2/str1/str2 icksms); legacy server ids
+  canonicalize first.
+- `services/pricing.ts` — scopes, variants, capabilities, quotes,
+  surcharges, prefixes, specific-number check. `services/buy.ts` — buy
+  validation/quote/rent/partial orchestration. `services/fx.ts` — live
+  CNY→USD FX. `data/usAreaCodes.ts` — area-code geographic reference.
+- `providers/simulated.ts` — the demo provider (demo variants for every
+  server scope, random codes, no real SMS).
 - `providers/icksms.ts` — the icksms.com provider (regular customer API).
 - `providers/apicc.ts` — the api.cc provider (API v1).
 
@@ -286,11 +372,11 @@ is a separate product and will be added later as its own provider).
    yet" until then — no key exists on the account until you click it.)
 2. In `backend/.env` on your own PC only, set:
    ```
-   SMS_PROVIDER=icksms
    ICKSMS_API_KEY=<your key>     # never share it in chat, code, or GitHub — .env is gitignored
    ```
-   To use icksms for only some servers instead, leave `SMS_PROVIDER=simulated`
-   and set e.g. `SMS_PROVIDER_REAL_SIM=icksms`.
+   Leave `SMS_PROVIDER` blank for live defaults (ltr2/str1/str2 = icksms),
+   or set per-server overrides e.g. `SMS_PROVIDER_LTR2=icksms`. An explicit
+   `SMS_PROVIDER=simulated` keeps every non-overridden server in demo mode.
 3. Restart the backend (`npm run dev`).
 4. Check it without spending anything:
    ```bash
@@ -303,12 +389,12 @@ is a separate product and will be added later as its own provider).
 
 ### How a buy flows with a real provider
 
-1. The user buys a number; the customer price is quoted server-side from
-   the same cached pricing source as the catalog (live provider cost +
-   `PRICE_MARKUP_PERCENT` when the provider is configured; static catalog
-   otherwise — see "Catalog" above) and the user's balance is checked
-   first. If live prices are unavailable with no cache, the buy is blocked
-   before any charge or provider rent.
+1. The user buys; the customer price is quoted server-side from the same
+   cached offers as the catalog (live provider cost + markup + surcharges;
+   api.cc converted at the current live FX rate), `expectedTotal` is
+   checked when sent, and the user's balance is checked first. If live
+   prices are unavailable with no cache, the buy is blocked before any
+   charge or provider rent.
 2. The backend rents the number from the provider for that server **before**
    charging the user — providers only charge when a number is issued, and our
    user is only charged when we actually have a number for them.
@@ -320,12 +406,10 @@ is a separate product and will be added later as its own provider).
    real numbers). The "Simulate incoming SMS" button on a real number polls
    the provider instead of inventing a code.
 5. Cancelling: **real numbers cannot be cancelled or refunded** — neither
-   icksms nor api.cc has a cancel endpoint (icksms number swapping via
-   `POST /api/open/change` is also closed, 403). The backend asks the
-   provider first and refunds only on provider confirmation, so for real
-   numbers a cancel attempt always fails with a clear "cannot be cancelled"
-   message and no refund is given. See "No cancellation on icksms" /
-   "No cancellation on api.cc" below for the business decision this forces.
+   icksms nor api.cc has a cancel endpoint, and no auto-refund is
+   implemented. New real activations are stored non-refundable and the
+   catalog says so; simulated demo activations are refundable. See
+   "No cancellation on icksms" / "No cancellation on api.cc" below.
 
 ### Real icksms endpoints (from https://icksms.com/app/apidoc, 2026-12-05)
 
@@ -340,31 +424,28 @@ requests are free; 402 when the provider balance is too low.
 | Balance | `GET /api/open/stock` → `balance_usdt` (no dedicated balance endpoint) |
 | Services | `GET /api/v1/projects/market` → `rows[]` with `price_tiers[]` (orders MUST use a tier `item_key`) |
 | Countries | No endpoint — derived from the market rows |
-| Buy | `POST /api/open/buy` (`item_key`, `quantity: 1`, `client_request_id` for idempotency, 180s replay window) |
+| Buy | `POST /api/open/buy` (`item_key`, `quantity`, `prefixes: ["1262"]`, `min_quantity: 1` for partial fulfilment, `client_request_id` idempotency, 180s replay window) |
+| Prefix options | `GET /api/v1/numbers/prefix-options?item_key=` → prefix stock (parsed loosely) |
 | SMS code | `GET /api/open/code` (`number` OR `order_id`, `wait` 0–30) |
 | Number details | `GET /api/open/numbers` (list; the order is picked out client-side) |
 | Cancel | **Does not exist** — see below |
 | Renew | `POST /api/open/renew` (8 USDT/number, +30 days) — exists, not wired yet |
 
-How a buy picks its tier: the backend fetches the market, matches the row by
-service name + country, and orders the **cheapest available price tier**
-(a one-time OTP needs only the shortest rental; ties go to the longer
-rental). The exact paths live in one map — `ENDPOINTS` at the top of
-`src/providers/icksms.ts`. If a call fails, `npm run verify-provider`
-reports it with a hint.
+Catalog variants: every duration tier of every row is retained with its
+carrier (from the country label) and duration label; LTR 2 keeps all
+countries, STR 1/STR 2 scope USA T-Mobile/Verizon. A buy with an
+`offerId` rents that exact tier; without one, the cheapest matching
+variant is quoted. The exact paths live in one map — `ENDPOINTS` at the
+top of `src/providers/icksms.ts`.
 
 ### No cancellation on icksms
 
 icksms numbers are charged on order and cannot be cancelled, swapped, or
 refunded through the API — there is no cancel endpoint and the swap endpoint
-is closed. That means: a user who buys a real icksms number on a refundable
-server (Global OTP / Area Code) and cancels before any code arrives will be
-told the number cannot be cancelled, and will **not** be refunded. Muhammad
-has to decide how to handle that — options: (a) disable the Cancel button for
-real (non-simulated) numbers and say so on the number card, or (b) refund
-from our own pocket when a user cancels (the provider keeps the USDT). The
-code today does (a)'s safe half: it refuses the cancel and keeps the money;
-the button copy is unchanged. Renew (`POST /api/open/renew`, 8 USDT/number,
+is closed. Real activations are therefore sold as non-refundable
+(`refundable: false` in catalog + activation); no auto-refund is
+implemented, so refunding a no-code number would mean eating the provider
+cost — Muhammad's decision, not implemented. Renew (`POST /api/open/renew`, 8 USDT/number,
 +30 days) is also available for later if rentals need extending — the
 `NumberProvider` interface has no renew method yet, so it is not wired.
 
@@ -374,11 +455,11 @@ the button copy is unchanged. Renew (`POST /api/open/renew`, 8 USDT/number,
    generate/view your **API Token** (permanent until reset).
 2. In `backend/.env` on your own PC only, set:
    ```
-   SMS_PROVIDER=apicc
    APICC_API_KEY=<your api.cc API token>
    ```
-   To use api.cc for only some servers instead, leave `SMS_PROVIDER=simulated`
-   and set e.g. `SMS_PROVIDER_GLOBAL=apicc`.
+   Leave `SMS_PROVIDER` blank for live defaults (ltr1/global = api.cc), or
+   set per-server overrides e.g. `SMS_PROVIDER_LTR1=apicc`. An explicit
+   `SMS_PROVIDER=simulated` keeps every non-overridden server in demo mode.
 3. Restart the backend (`npm run dev`).
 4. Check it without spending anything:
    ```bash
@@ -400,23 +481,27 @@ currency code; the only currency mentioned is yuan in a fee example, so
 amounts are implied CNY. Balances are shown raw (labelled CNY with this
 caveat) and `provider_price` on an api.cc activation is the raw app price,
 **not** USDT like icksms. Only the customer-price calculation converts CNY
-to USD, using the operator-maintained `APICC_CNY_USD_RATE` setting
-(default 0.14 — keep it current; there is no live FX lookup).
+to USD, using the live FX rate (Frankfurter/ECB → open.er-api, ~6h cache,
+stale-on-error; `APICC_CNY_USD_RATE` env fallback, `APICC_FX_LIVE=0` for
+env-only — see "Live FX" above).
 
 | What | Endpoint |
 | --- | --- |
 | Balance | `GET /api/v1/profile/info` → `data.money` (no balance-only endpoint) |
 | Countries | `GET /api/v1/app/cate` → categories (e.g. id 2 = US, id 3 = Canada), mapped to ISO codes |
-| Services | `POST /api/v1/app/list` (`cate_id`, `type: 1` = First-time Purchase Card) → apps with `price` + inventory `num` |
-| Buy | `POST /api/v1/buy/create` (`num: 1`, `app_id`, `type: 1`); ~1-minute duplicate-submit protection, no charged-amount field (cost = app price) |
+| Services | `POST /api/v1/app/list` (`cate_id`, `type: 1` first-time / `type: 3` renewal — both fetched) → apps with `price` + inventory `num` |
+| Buy | `POST /api/v1/buy/create` (`num`, `app_id` or combo `app_ids`, `type` 1/3, `prefix` comma string, `expiry` 0 random / 3 = 15-30 days); ~1-minute duplicate-submit protection, no charged-amount field (cost = app price) |
+| Prefix options | `POST /api/v1/buy/prefix` (`app_id`, `type`, `expiry`) → prefix stock (parsed loosely) |
 | SMS code | `GET /api/record?token=<per-number token>` → full SMS text in `data.code`; OTP extracted by regex. Uses the per-number token, not the account token |
 | Number details | `POST /api/v1/order/api` (`ordernum`) → per-number records (status 0 = in use, 2 = expired) |
 | Cancel | **Does not exist** — see below |
 | Renew | `POST /api/v1/order/renewApiText` / `renewApis` (bulk, by months) — exists, not wired yet |
 
-How a buy picks its app: the backend resolves the country to a category,
-lists that category's apps, matches by service slug, and orders the
-**cheapest in-stock app**. The activation stores `ordernum:token` as its
+Catalog variants: both card types of every category are retained with
+physical/virtual type and operator label from the category; LTR 1 scopes
+physical US + other countries, Global virtual US + other countries. A buy
+with an `offerId` rents that exact app/card type; combo sends
+multi-project `app_ids` for one number. The activation stores `ordernum:token` as its
 `provider_activation_id` (getSms needs the per-number token, order details
 need the order number; the column is never exposed to users). The exact
 paths live in one map — `ENDPOINTS` at the top of `src/providers/apicc.ts`.
@@ -424,9 +509,8 @@ paths live in one map — `ENDPOINTS` at the top of `src/providers/apicc.ts`.
 ### No cancellation on api.cc
 
 api.cc numbers are charged on order and cannot be cancelled or refunded
-through the API — there is no cancel/release endpoint. Same consequence as
-icksms above: a cancel attempt on a real api.cc number always fails with a
-clear "cannot be cancelled" message and no refund is given. Renew
+through the API — there is no cancel/release endpoint, and no auto-refund
+is implemented. Real activations are sold as non-refundable. Renew
 (`POST /api/v1/order/renewApiText` / `renewApis`) is available for later if
 rentals need extending — the `NumberProvider` interface has no renew method
 yet, so it is not wired.
@@ -447,7 +531,7 @@ npm run smoke   # backend must be running; full curl-style end-to-end run
 # -> simulate-sms -> cancel/refund -> top-up create+submit+approve -> regenerate key
 # -> public /api/v1 -> /a/:token -> referrals + 5% commission -> change-password
 
-npm run test:provider    # mocked icksms + api.cc provider tests — no real network, no key, no purchases
+npm run test:provider    # mocked provider + pricing + Phase 1 (scopes/surcharges/combo/multiple/prefix/FX) tests — no real network, no key, no purchases
 npm run test:serverless  # serves real HTTP through the Vercel handler (../api/index.ts) against in-memory MongoDB
 npm run verify-provider  # read-only live check against icksms + api.cc (needs keys in .env; never buys)
 ```
@@ -468,14 +552,17 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   that must survive between invocations: activations live in MongoDB, the
   simulated ~7s code delivery is time-based lazy evaluation on read
   (`services/activations.ts` — no timer), and nothing writes to the
-  filesystem. CORS allows same-origin requests (Origin host matches the
+  filesystem. Catalog/FX caches are in-memory per instance (a cold start
+  simply refetches). CORS allows same-origin requests (Origin host matches the
   request Host), which is what the shared Vercel domain needs.
 - **Vercel dashboard env vars** (Settings → Environment Variables):
   `MONGODB_URI` (Atlas connection string), `JWT_SECRET` (long random secret —
   required: without it each cold start invents a new secret and every user is
-  logged out), `SMS_PROVIDER`, `ICKSMS_API_KEY`, `ICKSMS_BASE_URL`,
+  logged out), `SMS_PROVIDER` (only if explicitly forcing one provider),
+  `SMS_PROVIDER_LTR1/LTR2/STR1/STR2/GLOBAL` (optional overrides),
+  `ICKSMS_API_KEY`, `ICKSMS_BASE_URL`,
   `APICC_API_KEY`, `APICC_BASE_URL`, `PRICE_MARKUP_PERCENT`,
-  `APICC_CNY_USD_RATE`,
+  `APICC_CNY_USD_RATE`, `APICC_FX_LIVE`,
   `FRONTEND_URL` + `BACKEND_PUBLIC_URL` (both = the Vercel app URL). See the
   full table + Atlas Network Access note (`0.0.0.0/0`, since serverless IPs
   change) in the root `README.md` → "Deploy on Vercel".
@@ -491,11 +578,12 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   frontend demo timer. The `icksms` (`src/providers/icksms.ts`) and `apicc`
   (`src/providers/apicc.ts`) providers are wired in against their real
   documented endpoints, but neither is **live until its key/token is set**:
-  `SMS_PROVIDER=icksms` + `ICKSMS_API_KEY`, or `SMS_PROVIDER=apicc` +
-  `APICC_API_KEY`, in `backend/.env` (see "Providers" above), then
-  `npm run verify-provider`. Until then, every server falls back to
-  simulated with a console warning. The icksms reseller API is not connected
-  (separate provider, later).
+  `ICKSMS_API_KEY` for ltr2/str1/str2, `APICC_API_KEY` for ltr1/global,
+  `APICC_API_KEY`, in `backend/.env` (see "Providers" above; leave
+  `SMS_PROVIDER` blank for the live per-server defaults), then
+  `npm run verify-provider`. A real provider without its key makes its
+  servers honestly unavailable — never a silent simulated fallback. The
+  icksms reseller API is not connected (separate provider, later).
 - **Payments:** `src/services/payments.ts` — top-ups use the operator's own
   receiving addresses from env (`WALLET_USDT_TRC20_ADDRESS`, etc.) and are
   credited only after the operator verifies the payment and approves it

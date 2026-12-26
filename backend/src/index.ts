@@ -81,9 +81,15 @@ app.use("/", publicApiRoutes); // /api/v1/* (API-key auth) and /a/:token
 
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 
-// Single error handler: every error becomes { error: string }.
+// Single error handler: every error becomes { error: string } (plus
+// code/currentTotal for buy price-integrity rejections).
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  if (err instanceof ApiError) return res.status(err.status).json({ error: err.message });
+  if (err instanceof ApiError) {
+    const body: Record<string, unknown> = { error: err.message };
+    if (err.code !== undefined) body.code = err.code;
+    if (err.currentTotal !== undefined) body.currentTotal = err.currentTotal;
+    return res.status(err.status).json(body);
+  }
   console.error(err);
   res.status(500).json({ error: "Internal server error" });
 });
@@ -94,12 +100,11 @@ export async function startServer() {
   console.log(`[backend] Database: MongoDB ${maskMongoUri(config.mongodbUri)}`);
   app.listen(config.port, () => {
     console.log(`[backend] NEXTPVA backend listening on http://localhost:${config.port}`);
-    console.log(`[backend] SMS provider (default): ${config.smsProvider}`);
+    console.log(
+      `[backend] SMS provider (global): ${config.smsProviderExplicit ? config.smsProvider : "(not set — per-server defaults)"}`,
+    );
     for (const s of providerStatusPerServer()) {
-      console.log(`[backend]   server ${s.server}: ${s.provider}${s.configured ? "" : " (not configured — simulated fallback)"}`);
-    }
-    if (config.smsProvider !== "simulated" && !config.icksmsApiKey) {
-      console.warn("[backend] WARNING: SMS_PROVIDER is set but ICKSMS_API_KEY is empty — real numbers will fall back to simulated until the key is set in backend/.env.");
+      console.log(`[backend]   server ${s.server}: ${s.provider}${s.configured ? "" : " (not configured — server unavailable)"}`);
     }
   });
   return app;

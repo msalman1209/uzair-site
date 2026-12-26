@@ -1,7 +1,7 @@
 import { Activation, publicActivation, type ActivationRow } from "../db";
 import { randomCode } from "../utils";
-import { providerForServer } from "../providers/registry";
-import { ProviderError } from "../providers/types";
+import { providerForServer, resolveProvider } from "../providers/registry";
+import { ProviderError, type NumberProvider } from "../providers/types";
 
 /**
  * Activation lifecycle, refreshed lazily whenever an activation is read
@@ -11,20 +11,38 @@ import { ProviderError } from "../providers/types";
  * - a "listening" activation older than 7s gets its (simulated) code delivered
  * - a "listening" activation past its 20-minute expiry becomes "expired"
  *
- * Real-provider activations (provider "icksms", ...):
+ * Real-provider activations (provider "icksms"/"apicc"):
  * - the 7s simulated timer does NOT apply — the code arrives when the
  *   provider says it arrived. On every read we poll the provider's getSms();
  *   a returned code marks the activation "received", a provider-side
  *   expired/cancelled status marks it so here too.
- * - the 20-minute expiry still bounds how long we wait for a code (the
- *   provider's own rental expiry, when given, is stored separately as
- *   provider_expires_at and may be days — the rental can outlive our code
- *   window; re-use of a rented number is a future step).
+ * - expires_at is the provider's own rental end time when it gave one
+ *   (days, for long-term rentals), so polling continues for the whole
+ *   validity the customer paid for; the 20-minute window is only the
+ *   fallback when the provider returned no (future) end time.
+ * - the provider that rented the number is resolved from the STORED
+ *   provider id, so legacy-server activations (real-sim/api/area-code)
+ *   and later provider-mapping changes keep polling the right provider.
+ *   A real activation whose provider is no longer resolvable is left
+ *   listening — a code is never invented for a real number.
  * - provider errors are swallowed here (the activation stays "listening" and
  *   the next read retries) — a flaky provider must never break reading
  *   the user's numbers list. Only a provider 404 ("unknown activation")
  *   marks the activation expired.
  */
+
+export const FALLBACK_EXPIRY_MS = 20 * 60 * 1000;
+
+/** Customer-facing expiry: provider end time when future, else +20 minutes. */
+export function activationExpiryMs(providerExpiresAt: number | null, now: number): number {
+  return providerExpiresAt && providerExpiresAt > now ? providerExpiresAt : now + FALLBACK_EXPIRY_MS;
+}
+
+/** Provider that rented this activation (stored id first, then server mapping). */
+export function providerForActivation(row: ActivationRow): NumberProvider {
+  if (row.provider) return resolveProvider(row.provider);
+  return providerForServer(row.server);
+}
 
 async function markReceived(row: ActivationRow, code: string): Promise<ActivationRow> {
   await Activation.updateOne({ id: row.id }, { $set: { status: "received", code } });
@@ -47,8 +65,8 @@ async function refreshReal(row: ActivationRow): Promise<ActivationRow> {
   const now = Date.now();
   if (now > row.expires_at) return markStatus(row, "expired");
   if (!row.provider_activation_id) return row;
-  const provider = providerForServer(row.server);
-  if (!provider.isReal) return refreshSimulated(row);
+  const provider = providerForActivation(row);
+  if (!provider.isReal) return row; // never invent a code for a real number
   try {
     const sms = await provider.getSms(row.provider_activation_id);
     if (sms.status === "received" && sms.code) return markReceived(row, sms.code);

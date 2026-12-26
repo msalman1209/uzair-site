@@ -14,9 +14,15 @@ const TOKEN_KEY = "uzair-site-token";
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** Machine-readable error code from the backend body, e.g. "price_changed". */
+  code: string | null;
+  /** For 409 price_changed: the backend's current total, in USD. */
+  currentTotal: number | null;
+  constructor(status: number, message: string, code: string | null = null, currentTotal: number | null = null) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.currentTotal = currentTotal;
   }
 }
 
@@ -107,7 +113,12 @@ async function apiFetch<T>(
   }
   if (!res.ok) {
     const message = (json && typeof json.error === "string" && json.error) || `Request failed (HTTP ${res.status})`;
-    throw new ApiError(res.status, message);
+    const code = json && typeof json.code === "string" ? json.code : null;
+    const currentTotal =
+      json && typeof json.currentTotal === "number" ? json.currentTotal
+      : json && typeof json.current_total === "number" ? json.current_total
+      : null;
+    throw new ApiError(res.status, message, code, currentTotal);
   }
   return (json as unknown as T) ?? ({} as T);
 }
@@ -167,16 +178,31 @@ export const submitTopup = (id: string, txRef?: string) =>
 
 // --- Catalog (dynamic provider data; no static service/country/price list) ---
 export interface ApiCatalogOffer {
+  /** Stable id for this exact offer variant (server/service/country/tier). */
+  offerId: string;
+  /** Server this offer belongs to. In the All in One list this is the
+   *  underlying server (ltr1/ltr2/str1/str2/global), shown as a badge. */
+  serverId: string;
+  serverName: string;
   serviceId: string;
   serviceName: string;
   countryCode: string;
   countryName: string;
-  /** Customer price in USD. */
+  /** Customer price in USD, before UI surcharges (validity/state/area). */
   price: number;
   stock: number | null;
   validityLabel: string | null;
   minDays: number | null;
   maxDays: number | null;
+  /** e.g. "USA (Non-VoIP)", "USA (Virtual)", "Canada" — chip label. */
+  carrierLabel: string | null;
+  /** e.g. "physical" (LTR 1 combo-eligible), "real-sim", "virtual". */
+  numberType: string | null;
+  operatorLabel: string | null;
+  /** e.g. "first-time" / "renewal" where the offer supports card types. */
+  cardType: string | null;
+  /** e.g. "7 days" for LTR 2 duration tiers. */
+  durationLabel: string | null;
 }
 
 export interface ApiCatalogService {
@@ -193,6 +219,23 @@ export interface ApiCatalogCountry {
   offerCount: number;
 }
 
+/** Per-server capabilities from the backend. When present, the UI must
+ *  not offer a feature the flags rule out; when absent (older backend),
+ *  the Phase 1 defaults for that server apply. */
+export interface ApiServerCapabilities {
+  quantityMax?: number;
+  cardTypes?: string[];
+  validityOptions?: { id: string; label: string; surchargePercent: number }[];
+  areaCodePicker?: boolean;
+  combo?: boolean;
+  orderTypes?: string[];
+  operatorPicker?: boolean;
+  countryPicker?: boolean;
+  durationPicker?: boolean;
+  targeting?: boolean;
+  targetingSurcharges?: { statePercent: number; areaCodesPercent: number };
+}
+
 export interface ApiCatalogServer {
   available: boolean;
   source: "live" | "simulated" | "unavailable";
@@ -204,6 +247,7 @@ export interface ApiCatalogServer {
   services: ApiCatalogService[];
   countries: ApiCatalogCountry[];
   offers: ApiCatalogOffer[];
+  capabilities?: ApiServerCapabilities;
 }
 
 export interface ApiCatalog {
@@ -217,9 +261,101 @@ export interface ApiCatalog {
 
 export const getCatalog = () => apiFetch<ApiCatalog>("/api/catalog");
 
+// --- Area-code prefixes (picker data; stock is per prefix) ---
+export interface ApiPrefix {
+  prefix: string;
+  areaCode: string;
+  city: string | null;
+  state: string | null;
+  zipPrefixes: string[];
+  stock: number | null;
+}
+
+export interface ApiPrefixes {
+  supported: boolean;
+  note: string | null;
+  prefixes: ApiPrefix[];
+}
+
+export const getPrefixes = (params: {
+  serverId: string;
+  offerId?: string;
+  serviceId?: string;
+  countryCode?: string;
+}) => {
+  const q = new URLSearchParams();
+  q.set("serverId", params.serverId);
+  if (params.offerId) q.set("offerId", params.offerId);
+  if (params.serviceId) q.set("serviceId", params.serviceId);
+  if (params.countryCode) q.set("countryCode", params.countryCode);
+  return apiFetch<ApiPrefixes>(`/api/catalog/prefixes?${q.toString()}`);
+};
+
 // --- Numbers ---
-export const buyNumber = (body: { serviceId: string; service?: string; countryCode: string; serverId: string }) =>
-  apiFetch<{ activation: ApiActivation }>("/api/numbers/buy", { method: "POST", body });
+export interface BuyNumberInput {
+  serverId: string;
+  offerId?: string;
+  serviceId?: string;
+  countryCode?: string;
+  /** Numbers requested. For STR 2 Multiple this is the quantity PER
+   *  service; for All in One Combo it is always 1. */
+  quantity?: number;
+  cardType?: string;
+  /** "random" | "15-30" (All in One) | "over-15" (LTR 1). Non-random = +10%. */
+  validity?: string;
+  areaCodes?: string[];
+  /** US state code, STR 1 only (+20% when set). */
+  state?: string;
+  /** All in One Combo: every service in the bundle (LTR 1 physical). */
+  comboServiceIds?: string[];
+  /** "single" | "combo" | "multiple". Specific-number buys are blocked
+   *  backend-side and are never sent by the UI. */
+  orderType?: string;
+  /** STR 2 Multiple: every selected service. */
+  serviceIds?: string[];
+  /** UI-computed total (rounded to cents). The backend may reject with
+   *  409 code "price_changed" + currentTotal before charging; the UI
+   *  must surface that and refresh, never silently retry. */
+  expectedTotal?: number;
+}
+
+export interface BuyNumberResult {
+  activations: ApiActivation[];
+  activation: ApiActivation | null;
+  requestedQuantity: number;
+  fulfilledQuantity: number;
+  chargedTotal: number;
+  unitPrice: number | null;
+  /** Truthy when fewer numbers were fulfilled than requested. */
+  partialFailure: boolean | string | null;
+}
+
+export const buyNumber = (body: BuyNumberInput) =>
+  apiFetch<BuyNumberResult>("/api/numbers/buy", { method: "POST", body });
+
+/** STR 2 specific-number check. The backend can never guarantee an exact
+ *  number (canGuarantee is always false); it only reports prefix stock. */
+export interface CheckSpecificResult {
+  canGuarantee: false;
+  exactAvailable: null;
+  areaCode: string | null;
+  prefixStock: number | null;
+  message: string;
+}
+
+export const checkSpecificNumber = (body: {
+  serverId: string;
+  phoneNumber: string;
+  serviceId?: string;
+  offerId?: string;
+  countryCode?: string;
+}) =>
+  apiFetch<CheckSpecificResult>("/api/numbers/check-specific", {
+    method: "POST",
+    // Backend reads `phone`; aliases included for compatibility.
+    body: { ...body, phone: body.phoneNumber, number: body.phoneNumber },
+  });
+
 export const listNumbers = () => apiFetch<{ activations: ApiActivation[] }>("/api/numbers");
 export const getNumber = (id: string) => apiFetch<{ activation: ApiActivation }>(`/api/numbers/${id}`);
 export const cancelNumber = (id: string) =>
@@ -249,7 +385,17 @@ export interface ApiAdminProvider {
 export interface ApiAdminProviders {
   providers: ApiAdminProvider[];
   servers: { server: string; provider: string; configured: boolean; real: boolean }[];
-  pricing?: { markupPercent: number; apiccCnyUsdRate: number };
+  pricing?: {
+    markupPercent: number;
+    /** Current CNY→USD rate actually in use. Admin-only display. */
+    apiccCnyUsdRate: number;
+    apiccFx?: {
+      rate: number;
+      source: "frankfurter" | "open-er-api" | "env" | "stale";
+      fetchedAt: string | null;
+      liveEnabled: boolean;
+    };
+  };
 }
 
 /** Operator-only provider status. The admin key is sent only to our own

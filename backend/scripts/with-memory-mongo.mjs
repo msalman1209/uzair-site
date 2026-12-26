@@ -59,10 +59,17 @@ try {
         PORT: "4000",
         JWT_SECRET: "smoke-test-secret",
         SMS_PROVIDER: "simulated",
+        SMS_PROVIDER_LTR1: "simulated",
+        SMS_PROVIDER_LTR2: "simulated",
+        SMS_PROVIDER_STR1: "simulated",
+        SMS_PROVIDER_STR2: "simulated",
+        SMS_PROVIDER_GLOBAL: "simulated",
+        // Legacy vars also pinned simulated (old-fallback path stays safe).
         SMS_PROVIDER_REAL_SIM: "simulated",
         SMS_PROVIDER_API: "simulated",
         SMS_PROVIDER_AREA_CODE: "simulated",
-        SMS_PROVIDER_GLOBAL: "simulated",
+        // No live FX network in smoke: env rate only.
+        APICC_FX_LIVE: "0",
         ICKSMS_API_KEY: "",
         APICC_API_KEY: "",
       },

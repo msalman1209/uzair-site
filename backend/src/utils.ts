@@ -30,9 +30,15 @@ export const maskMongoUri = (uri: string) => uri.replace(/\/\/([^:/?#]+):[^@/?#]
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** Machine-readable error code, e.g. "price_changed" (buy quote integrity). */
+  code?: string;
+  /** Current computed total for code="price_changed" rejections. */
+  currentTotal?: number;
+  constructor(status: number, message: string, extra?: { code?: string; currentTotal?: number }) {
     super(message);
     this.status = status;
+    if (extra?.code !== undefined) this.code = extra.code;
+    if (extra?.currentTotal !== undefined) this.currentTotal = extra.currentTotal;
   }
 }
 

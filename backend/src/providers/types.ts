@@ -18,6 +18,11 @@ import { ApiError } from "../utils";
  * deliberately separate.
  */
 
+export type CardType = "first-time" | "renewal";
+export type NumberType = "physical" | "virtual" | "unknown";
+/** Validity selection: random provider term, or the 15-30 day bucket (+10%). */
+export type ValiditySelection = "random" | "15-30";
+
 export interface RentNumberInput {
   /** Stable dynamic service id from the catalog, e.g. "whatsapp". */
   serviceId?: string;
@@ -25,7 +30,7 @@ export interface RentNumberInput {
   service: string;
   /** ISO/dynamic country code from the catalog, e.g. "US". */
   countryCode: string;
-  /** Our server id: "real-sim" | "api" | "area-code" | "global". */
+  /** Our canonical server id: "ltr1" | "ltr2" | "str1" | "str2" | "global". */
   serverId: string;
   /**
    * Exact provider item resolved server-side from the cached catalog offer
@@ -35,6 +40,50 @@ export interface RentNumberInput {
   providerItemRef?: string;
   /** Provider cost quoted for that exact item, in provider currency. */
   expectedProviderPrice?: number;
+  /** How many numbers to rent in this call (default 1, max 20 upstream). */
+  quantity?: number;
+  /**
+   * Area-code / prefix targeting, normalized 3-digit area codes or longer
+   * provider prefixes as selected from the prefix picker. Each adapter
+   * converts to its provider format (icksms prefixes:["1262"], api.cc
+   * prefix:"262,414").
+   */
+  areaCodes?: string[];
+  /** Card type for api.cc (type 1 first-time / type 3 renewal). */
+  cardType?: CardType | null;
+  /** Validity bucket for api.cc (expiry 0 random / 3 = 15-30 days). */
+  validity?: ValiditySelection;
+  /**
+   * Combo bundle: exact provider item refs for every service in the bundle
+   * (api.cc multi-project app_ids, one number). When set, quantity is 1 and
+   * providerItemRef is the primary service's item.
+   */
+  comboProviderItemRefs?: string[];
+  /** Combo service ids (labels / simulated provider). */
+  comboServiceIds?: string[];
+}
+
+/** One provider prefix/area-code option with its stock when reported. */
+export interface ProviderPrefix {
+  /** Provider prefix as returned (e.g. "1262" icksms, "262" api.cc). */
+  prefix: string;
+  /** 3-digit NANP area code derived from the prefix, when derivable. */
+  areaCode: string | null;
+  city: string | null;
+  state: string | null;
+  zipPrefixes: string[];
+  /** Stock for this prefix when the provider reports it, else null. */
+  stock: number | null;
+}
+
+export interface ListPrefixesInput {
+  providerItemRef?: string;
+  serviceId?: string;
+  service?: string;
+  countryCode?: string;
+  serverId?: string;
+  cardType?: CardType | null;
+  validity?: ValiditySelection;
 }
 
 export interface RentedNumber {
@@ -56,9 +105,11 @@ export interface ProviderSms {
 }
 
 /**
- * One normalized live provider catalog offer. Services/countries are
- * provider-derived (see catalogNormalize.ts); only the cheapest in-stock
- * offer per service/country is returned by each adapter.
+ * One normalized live provider catalog offer variant. Services/countries
+ * are provider-derived (see catalogNormalize.ts). Adapters return every
+ * distinct variant (duration tier / carrier / card type / physical vs
+ * virtual); services/pricing.ts scopes them per server and dedupes exact
+ * variants to the cheapest.
  * `providerPrice` is our cost in the provider's own currency and
  * `providerItemRef` identifies the exact rent item — both are server-side
  * only and must never be exposed to customers. services/pricing.ts strips
@@ -79,6 +130,16 @@ export interface ProviderCatalogOffer {
   validityLabel?: string | null;
   minDays?: number | null;
   maxDays?: number | null;
+  /** Carrier label from the provider row, e.g. "T-Mobile" / "Verizon". */
+  carrierLabel?: string | null;
+  /** Physical SIM vs virtual number, when the provider distinguishes. */
+  numberType?: NumberType;
+  /** Operator/category label shown to customers, e.g. api.cc category. */
+  operatorLabel?: string | null;
+  /** api.cc card type (type 1 / type 3); null where unsupported (icksms). */
+  cardType?: CardType | null;
+  /** Rental duration label for duration-tier offers, e.g. "7 days". */
+  durationLabel?: string | null;
 }
 
 /** Backwards-compatible alias for older imports/tests. */
@@ -128,14 +189,28 @@ export interface NumberProvider {
   /** Provider's country list (raw provider payload). */
   listCountries(): Promise<unknown>;
   /**
-   * Normalized dynamic catalog offers: provider-derived services,
-   * countries, stock and cheapest in-stock provider cost per pair.
-   * The simulated provider synthesizes demo offers through this same
+   * Normalized dynamic catalog offer variants: provider-derived services,
+   * countries, stock, duration/carrier/card-type variants and provider
+   * cost. The simulated provider synthesizes demo offers through this same
    * interface; there is no static catalog/price list.
    */
   listCatalogOffers(): Promise<ProviderCatalogOffer[]>;
   /** Rent a number for a service/country. Throws ProviderError on failure. */
   rentNumber(input: RentNumberInput): Promise<RentedNumber>;
+  /**
+   * Rent `quantity` numbers (or one combo number) in as few provider calls
+   * as the provider supports. May return FEWER than requested when the
+   * provider partially fulfils — the caller charges only for fulfilled
+   * numbers and reports the partial failure honestly. Optional: providers
+   * without it are looped one-by-one by the buy service.
+   */
+  rentNumbers?(input: RentNumberInput): Promise<RentedNumber[]>;
+  /**
+   * Prefix/area-code options (with stock) for one catalog item. Optional:
+   * providers without prefix support omit it and the prefix endpoint
+   * reports supported=false honestly.
+   */
+  listPrefixes?(input: ListPrefixesInput): Promise<ProviderPrefix[]>;
   /** Poll the provider for the SMS code of one of its activations. */
   getSms(providerActivationId: string): Promise<ProviderSms>;
   /**
