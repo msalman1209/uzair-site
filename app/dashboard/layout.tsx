@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/format";
 import Logo from "@/components/Logo";
 
 const ICONS: Record<string, React.ReactNode> = {
@@ -29,7 +29,7 @@ const NAV = [
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { user, balance, logout, notify, ready } = useStore();
+  const { user, balance, logout, notify, ready, backendMode, demoMode } = useStore();
   const pathname = usePathname(); const router = useRouter(); const [open, setOpen] = useState(false);
   useEffect(() => { if (ready && !user) router.replace("/login"); }, [user, ready, router]);
   if (!ready || !user) return (
@@ -72,7 +72,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <p className="truncate text-xs text-slate-500">{user.email}</p>
           </div>
         </div>
-        <p className="mt-3 text-[11px] leading-5 text-slate-500">Demo build — codes are simulated. No real SMS provider connected.</p>
+        {demoMode ? (<p className="mt-3 text-[11px] leading-5 text-amber-400">Demo mode — fake data, not real accounts or numbers.</p>) : backendMode ? (<p className="mt-3 text-[11px] leading-5 text-slate-500">Live catalog — services, countries, stock and prices refresh from the provider.</p>) : null}
       </div>
     </div>
   );

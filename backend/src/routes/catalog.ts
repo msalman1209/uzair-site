@@ -4,10 +4,11 @@ import { getCatalogResponse } from "../services/pricing";
 const router = Router();
 
 /**
- * GET /api/catalog — servers/services/categories/countries plus per-server
- * customer prices in USD (see services/pricing.ts). Live provider prices
- * are cached server-side; provider cost and markup are never included.
- * A null price means that service/country is unavailable on that server.
+ * GET /api/catalog — our four server products plus, per server, the
+ * provider-derived dynamic services/countries/offers with customer prices
+ * in USD and stock (see services/pricing.ts). Offers are cached
+ * server-side; provider cost, markup and item references are never
+ * included. An unavailable server has empty services/countries/offers.
  */
 router.get("/", async (_req, res, next) => {
   try {

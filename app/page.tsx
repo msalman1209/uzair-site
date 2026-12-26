@@ -1,9 +1,11 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
-import { ACTIVITY, SERVERS } from "@/lib/data";
+import { getCatalog, type ApiCatalog } from "@/lib/api";
+import { flagForCountry, fmt } from "@/lib/format";
+import { SERVERS } from "@/lib/servers";
 
 const FAQS = [
   { q: "What is a virtual number?", a: "A virtual phone number receives SMS online without a physical SIM card. You use it to receive a one-time verification (OTP) code when signing up for an app or service." },
@@ -24,6 +26,30 @@ const SERVER_ICONS: Record<string, React.ReactNode> = {
 export default function Home() {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [demoCode, setDemoCode] = useState("483 920");
+  const [catalog, setCatalog] = useState<ApiCatalog | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getCatalog().then((c) => { if (!cancelled) setCatalog(c); }).catch(() => { if (!cancelled) setCatalog(null); });
+    return () => { cancelled = true; };
+  }, []);
+  const liveStats = useMemo(() => {
+    const servers = Object.values(catalog?.catalog?.servers ?? {});
+    const services = new Set<string>();
+    const countries = new Set<string>();
+    let minPrice: number | null = null;
+    const highlights = servers.flatMap((server) => server.offers ?? []);
+    for (const server of servers) {
+      for (const service of server.services ?? []) services.add(service.id);
+      for (const country of server.countries ?? []) countries.add(country.code);
+    }
+    for (const offer of highlights) minPrice = minPrice === null ? offer.price : Math.min(minPrice, offer.price);
+    return {
+      serviceCount: services.size,
+      countryCount: countries.size,
+      minPrice,
+      highlights: [...highlights].sort((a, b) => a.price - b.price).slice(0, 6),
+    };
+  }, [catalog]);
   return (
     <div className="min-h-screen bg-white">
       <SiteHeader />
@@ -35,12 +61,12 @@ export default function Home() {
         <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 py-16 sm:px-6 lg:grid-cols-2 lg:py-24">
           <div className="fade-up">
             <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-emerald-300 backdrop-blur">
-              <span className="live-dot h-2 w-2 rounded-full bg-emerald-400" /> Thousands of verifications completed every week
+              <span className="live-dot h-2 w-2 rounded-full bg-emerald-400" /> Live provider catalog — current stock and prices
             </p>
             <h1 className="mt-6 font-display text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
               VoIP and Non-VoIP numbers. <span className="bg-gradient-to-r from-indigo-400 to-violet-400 bg-clip-text text-transparent">Verified in seconds.</span>
             </h1>
-            <p className="mt-5 max-w-lg text-lg leading-7 text-slate-300">One account, four servers, thousands of numbers. Buy a number and the SMS code lands right on your screen. Share it, transfer it, reuse it, or pull it into your own tools with its API link.</p>
+            <p className="mt-5 max-w-lg text-lg leading-7 text-slate-300">One account, four servers, live provider numbers. Buy a number and the SMS code lands right on your screen. Share it, transfer it, reuse it, or pull it into your own tools with its API link.</p>
             <p className="mt-4 flex items-center gap-2 text-sm text-slate-400">
               <svg className="h-4 w-4 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
               Prices are final. <strong className="font-semibold text-white">Fees are shown before you confirm</strong>, never added after.
@@ -52,7 +78,7 @@ export default function Home() {
               <button onClick={() => setDemoCode(String(Math.floor(100000 + Math.random() * 899999)).replace(/(\d{3})(\d{3})/, "$1 $2"))} className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-6 py-3 text-base font-semibold text-white backdrop-blur transition hover:bg-white/10">Demo preview — new code</button>
             </div>
             <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3">
-              {[{ v: "1,000+", l: "services" }, { v: "200+", l: "countries" }, { v: "From $0.10", l: "per number" }].map(s => (
+              {[{ v: liveStats.serviceCount ? liveStats.serviceCount.toLocaleString() : "—", l: "live services" }, { v: liveStats.countryCount ? liveStats.countryCount.toLocaleString() : "—", l: "live countries" }, { v: liveStats.minPrice !== null ? `From ${fmt(liveStats.minPrice)}` : "Live prices", l: "per number" }].map(s => (
                 <div key={s.l}><p className="font-display text-xl font-bold text-white">{s.v}</p><p className="text-xs font-medium uppercase tracking-wider text-slate-500">{s.l}</p></div>
               ))}
             </div>
@@ -63,7 +89,7 @@ export default function Home() {
             <div className="float-y rounded-[2rem] border border-white/10 bg-gradient-to-b from-slate-900 to-slate-900/80 p-5 shadow-2xl shadow-black/60 ring-1 ring-white/5">
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1.5"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-400" /> API Server · United States</span>
-                <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-300">$0.10</span>
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-300">{liveStats.minPrice !== null ? `From ${fmt(liveStats.minPrice)}` : "Live price"}</span>
               </div>
               <div className="mt-7 rounded-2xl bg-white/[0.04] p-4 ring-1 ring-white/10">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Your number</p>
@@ -81,25 +107,26 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Live activity */}
+      {/* Live catalog highlights */}
       <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="eyebrow">Live activity</p>
-            <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Codes are landing</h2>
-            <p className="mt-1 text-sm text-slate-500">Sample activity, shown exactly as it appears in the dashboard — numbers partly hidden.</p>
+            <p className="eyebrow">Live catalog</p>
+            <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Current offers</h2>
+            <p className="mt-1 text-sm text-slate-500">Services, countries, stock and prices refresh from the provider catalog.</p>
           </div>
-          <span className="badge-emerald"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live feed</span>
+          <span className="badge-emerald"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live data</span>
         </div>
         <div className="card mt-6 overflow-hidden">
-          {ACTIVITY.map((a, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-100 px-4 py-3.5 text-sm last:border-0 hover:bg-slate-50/70 sm:px-5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-50 font-display text-xs font-bold text-indigo-700">{a.service.charAt(0)}</span>
-              <span className="w-24 shrink-0 text-xs text-slate-400">{a.time}</span>
-              <span className="font-semibold text-slate-900">{a.service}</span>
-              <span className="font-mono text-[13px] text-slate-600">{a.number}</span>
-              <span className="ml-auto rounded-lg bg-emerald-50 px-2.5 py-1 font-mono text-[13px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{a.code}</span>
-              <span className="hidden w-44 text-right text-xs text-slate-500 lg:block">{a.server}</span>
+          {liveStats.highlights.length === 0 ? (
+            <p className="px-5 py-8 text-center text-sm text-slate-500">Live catalog is temporarily unavailable — please check the buy page in a few minutes.</p>
+          ) : liveStats.highlights.map((offer, i) => (
+            <div key={`${offer.serviceId}-${offer.countryCode}-${i}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-100 px-4 py-3.5 text-sm last:border-0 hover:bg-slate-50/70 sm:px-5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-50 font-display text-xs font-bold text-indigo-700">{offer.serviceName.charAt(0)}</span>
+              <span className="font-semibold text-slate-900">{offer.serviceName}</span>
+              <span className="text-slate-600">{flagForCountry(offer.countryCode)} {offer.countryName}</span>
+              <span className="text-xs text-slate-400">{offer.stock !== null ? `${offer.stock.toLocaleString()} in stock` : "Stock not reported"}</span>
+              <span className="ml-auto rounded-lg bg-emerald-50 px-2.5 py-1 font-mono text-[13px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{fmt(offer.price)}</span>
             </div>
           ))}
         </div>

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import * as api from "@/lib/api";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/format";
 
 interface MethodInfo { id: string; label: string; address: string; note: string; }
 

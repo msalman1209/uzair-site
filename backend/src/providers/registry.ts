@@ -18,8 +18,9 @@ import type { NumberProvider } from "./types";
  * falls back to the global SMS_PROVIDER (default "simulated").
  */
 
-export type ServerId = "real-sim" | "api" | "area-code" | "global";
-export const SERVER_IDS: ServerId[] = ["real-sim", "api", "area-code", "global"];
+import { SERVER_IDS, type ServerId } from "../servers";
+
+export { SERVER_IDS, type ServerId };
 
 const factories: Record<string, () => NumberProvider> = {
   simulated: () => new SimulatedNumberProvider(),

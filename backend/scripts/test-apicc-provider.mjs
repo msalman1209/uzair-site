@@ -63,21 +63,25 @@ function parseUrl(call) {
 function categoriesPayload() {
   return envelope({
     list: [
-      { id: 2, name: "US" },
-      { id: 3, name: "Canada" },
-      { id: 9, name: "United Kingdom" },
+      { id: 8, name: "澳大利亚" },
+      { id: 7, name: "印尼" },
+      { id: 6, name: "英国" },
+      { id: 4, name: "香港" },
+      { id: 3, name: "加拿大" },
+      { id: 5, name: "美国(实卡)" },
+      { id: 2, name: "美国(虚拟卡)" },
     ],
-    total: 3,
+    total: 7,
   });
 }
 
 function appsPayload() {
   return envelope({
     list: [
-      { id: 101, cate_id: 2, name: "WhatsApp", price: 3.5, num: 10 },
-      { id: 102, cate_id: 2, name: "WhatsApp", price: 2.8, num: 4 },
-      { id: 103, cate_id: 2, name: "WhatsApp", price: 1.9, num: 0 },
-      { id: 104, cate_id: 2, name: "Telegram", price: 1.2, num: 7 },
+      { id: 101, cate_id: 2, name: "WhatsApp（无售后 可接语音 验证码）", name_en: "WhatsApp", price: 3.5, num: 10 },
+      { id: 102, cate_id: 2, name: "WhatsApp（无售后）", name_en: "WhatsApp", price: 2.8, num: 4 },
+      { id: 103, cate_id: 2, name: "WhatsApp（无售后）", name_en: "WhatsApp", price: 1.9, num: 0 },
+      { id: 104, cate_id: 2, name: "Telegram飞机（不来码无售后）", name_en: "Telegram", price: 1.2, num: 7 },
     ],
     total: 4,
   });
@@ -240,20 +244,23 @@ await test("HTTP 500 -> unavailable", async () => {
   }
 });
 
-// 8. listCountries maps category names to ISO codes
-await test("listCountries maps categories to ISO codes", async () => {
+// 8. listCountries maps Chinese categories to dynamic country identities
+await test("listCountries maps Chinese categories to ISO codes", async () => {
   fetchHandler = async () => jsonResponse(categoriesPayload());
   const countries = await provider().listCountries();
-  expect(Array.isArray(countries) && countries.length === 3, `countries=${JSON.stringify(countries)}`);
-  const byId = Object.fromEntries(countries.map((c) => [c.id, c]));
-  expect(byId[2].code === "US", `US code=${byId[2].code}`);
-  expect(byId[3].code === "CA", `Canada code=${byId[3].code}`);
-  expect(byId[9].code === "GB", `UK code=${byId[9].code}`);
+  expect(Array.isArray(countries) && countries.length === 6, `countries=${JSON.stringify(countries)}`);
+  const byCode = Object.fromEntries(countries.map((c) => [c.code, c]));
+  expect(byCode.US.name === "United States", `US=${JSON.stringify(byCode.US)}`);
+  expect(byCode.CA.name === "Canada", `CA=${JSON.stringify(byCode.CA)}`);
+  expect(byCode.GB.name === "United Kingdom", `GB=${JSON.stringify(byCode.GB)}`);
+  expect(byCode.AU.name === "Australia", `AU=${JSON.stringify(byCode.AU)}`);
+  expect(byCode.ID.name === "Indonesia", `ID=${JSON.stringify(byCode.ID)}`);
+  expect(byCode.HK.name === "Hong Kong", `HK=${JSON.stringify(byCode.HK)}`);
   expect(parseUrl(fetchCalls[0]).pathname === "/api/v1/app/cate", `path=${fetchCalls[0].url}`);
 });
 
-// 9. listServices maps apps across categories (slug, price, stock)
-await test("listServices maps apps across categories", async () => {
+// 9. listServices derives dynamic services from live offers
+await test("listServices derives dynamic services from offers", async () => {
   fetchHandler = async (url, opts) => {
     const path = parseUrl({ url }).pathname;
     if (path === "/api/v1/app/cate") return jsonResponse(categoriesPayload());
@@ -262,10 +269,11 @@ await test("listServices maps apps across categories", async () => {
     return jsonResponse(envelope({ list: [], total: 0 }));
   };
   const services = await provider().listServices();
-  expect(Array.isArray(services) && services.length === 4, `services=${JSON.stringify(services)}`);
-  const wa = services.find((s) => s.id === 102);
-  expect(wa.slug === "whatsapp" && wa.price === 2.8 && wa.stock === 4, `wa=${JSON.stringify(wa)}`);
-  expect(wa.country === "US" && wa.countryCode === "US", `wa country=${wa.country}/${wa.countryCode}`);
+  expect(Array.isArray(services) && services.length === 2, `services=${JSON.stringify(services)}`);
+  const wa = services.find((s) => s.id === "whatsapp");
+  expect(wa && wa.name === "WhatsApp" && wa.countries.includes("US"), `wa=${JSON.stringify(wa)}`);
+  const tg = services.find((s) => s.id === "telegram");
+  expect(tg && tg.name === "Telegram", `tg=${JSON.stringify(tg)}`);
 });
 
 // 10. rentNumber happy path: cate -> app/list -> buy/create, cheapest in-stock app
@@ -274,7 +282,7 @@ await test("rentNumber buys cheapest in-stock app and encodes ordernum:token", a
   fetchHandler = rentHandler({ onBuy: (b) => (buyBody = b) });
   const r = await provider().rentNumber({ service: "WhatsApp", countryCode: "US", serverId: "global" });
   const paths = fetchCalls.map((c) => parseUrl(c).pathname);
-  expect(paths.join(",") === "/api/v1/app/cate,/api/v1/app/list,/api/v1/buy/create", `paths=${paths.join(",")}`);
+  expect(paths.join(",") === "/api/v1/app/cate,/api/v1/app/list,/api/v1/app/list,/api/v1/buy/create", `paths=${paths.join(",")}`);
   expect(buyBody.num === 1 && buyBody.app_id === 102 && buyBody.type === 1, `buyBody=${JSON.stringify(buyBody)}`);
   expect(r.providerActivationId === "ORD20261224001:tok-abc", `id=${r.providerActivationId}`);
   expect(r.number === "+15715550100", `number=${r.number}`);
@@ -282,23 +290,20 @@ await test("rentNumber buys cheapest in-stock app and encodes ordernum:token", a
   expect(typeof r.expiresAt === "number" && r.expiresAt > 0, `expiresAt=${r.expiresAt}`);
 });
 
-// 11. rentNumber falls back to the unfiltered app list when name filter finds nothing
-await test("rentNumber falls back to unfiltered app list", async () => {
+// 11. rentNumber matches suffixed/Chinese app names from the full list
+await test("rentNumber matches Chinese-suffixed app names", async () => {
   let listCalls = 0;
   fetchHandler = async (url, opts) => {
     const path = parseUrl({ url }).pathname;
     if (path === "/api/v1/app/cate") return jsonResponse(categoriesPayload());
-    if (path === "/api/v1/app/list") {
-      listCalls++;
-      const body = JSON.parse(opts.body);
-      return jsonResponse(body.name ? envelope({ list: [], total: 0 }) : appsPayload());
-    }
+    if (path === "/api/v1/app/list") { listCalls++; return jsonResponse(appsPayload()); }
     if (path === "/api/v1/buy/create") return jsonResponse(buyPayload());
     throw new Error(`unexpected fetch: ${url}`);
   };
-  const r = await provider().rentNumber({ service: "WhatsApp", countryCode: "US", serverId: "global" });
-  expect(listCalls === 2, `expected 2 app/list calls, got ${listCalls}`);
+  const r = await provider().rentNumber({ serviceId: "whatsapp", service: "WhatsApp", countryCode: "US", serverId: "global" });
+  expect(listCalls === 2, `expected app/list for both US categories, got ${listCalls}`);
   expect(r.number === "+15715550100", `number=${r.number}`);
+  expect(r.price === 2.8, `price=${r.price}`);
 });
 
 // 12. rentNumber with no category for the country -> no_stock, no buy call
@@ -471,10 +476,61 @@ await test("debugPriceSample shows raw categories/apps and mapping without leaki
     return jsonResponse(envelope({ list: [{ id: 11, cate_id: 3, name: "WhatsApp", price: 10, num: 5 }], total: 1 }));
   };
   const sample = await provider().debugPriceSample();
-  expect(sample.includes("category id=2 name=美国 -> catalog country: (no match)"), sample);
-  expect(sample.includes("category mapping: Canada -> CA"), sample);
-  expect(sample.includes("app id=11 name=WhatsApp price=10 num=5"), sample);
+  expect(sample.includes("category id=2 name=美国 -> dynamic country: US"), sample);
+  expect(sample.includes("category mapping: 美国 -> US, Canada -> CA"), sample);
+  expect(sample.includes("normalized=WhatsApp (whatsapp) price=10 num=5"), sample);
   expect(!sample.includes(FAKE_TOKEN), "debug sample must never contain the token");
+});
+
+await test("listCatalogOffers: real Chinese categories/apps yield dynamic offers > 0", async () => {
+  fetchHandler = async (url, opts) => {
+    const path = parseUrl({ url: String(url) }).pathname;
+    if (path === "/api/v1/app/cate") return jsonResponse(categoriesPayload());
+    const body = JSON.parse(opts.body);
+    if (body.cate_id === 8) return jsonResponse(envelope({ list: [
+      { id: 2118, cate_id: 8, name: "全码（实卡）可接任何短信没有限制", price: 16, num: 26 },
+      { id: 2494, cate_id: 8, name: "澳卡价格问题可联系客服", price: 9999, num: 1823 },
+      { id: 2119, cate_id: 8, name: "WhatsApp（无售后 可接语音 验证码）", name_en: "WhatsApp", price: 11, num: 26 },
+      { id: 2123, cate_id: 8, name: "Facebook", name_en: "Facebook", price: 0.3, num: 1025 },
+    ], total: 4 }));
+    if (body.cate_id === 7) return jsonResponse(envelope({ list: [
+      { id: 1074, cate_id: 7, name: "WhatsApp（无售后）", price: 0.03, num: 12899 },
+      { id: 1075, cate_id: 7, name: "Telegram  谨慎购买 不来码 无售后", price: 0.03, num: 14224 },
+      { id: 1078, cate_id: 7, name: "Apple", price: 0.03, num: 15537 },
+    ], total: 3 }));
+    if (body.cate_id === 6) return jsonResponse(envelope({ list: [
+      { id: 751, cate_id: 6, name: "WhatsApp-英国卡（无售后  尝试语音接码）", price: 0.8, num: 45215 },
+      { id: 754, cate_id: 6, name: "PayPal-英国卡", price: 0.4, num: 563 },
+    ], total: 2 }));
+    if (body.cate_id === 2 || body.cate_id === 5) return jsonResponse(appsPayload());
+    return jsonResponse(envelope({ list: [], total: 0 }));
+  };
+  const offers = await provider().listCatalogOffers();
+  expect(offers.length > 0, "offers must not be empty");
+  const waAu = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "AU");
+  expect(waAu && waAu.providerPrice === 11 && waAu.stock === 26 && waAu.providerItemRef === "2119", `waAu=${JSON.stringify(waAu)}`);
+  const waId = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "ID");
+  expect(waId && waId.providerPrice === 0.03 && waId.countryName === "Indonesia", `waId=${JSON.stringify(waId)}`);
+  const waGb = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "GB");
+  expect(waGb && waGb.providerPrice === 0.8, `waGb=${JSON.stringify(waGb)}`);
+  const waUs = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
+  expect(waUs && waUs.providerPrice === 2.8 && waUs.providerItemRef === "102", `waUs=${JSON.stringify(waUs)}`);
+  expect(!offers.some((o) => o.providerPrice === 9999), "support listing must be excluded");
+});
+
+await test("rentNumber with exact providerItemRef buys that app without list calls", async () => {
+  let buyBody = null;
+  fetchHandler = async (url, opts) => {
+    buyBody = JSON.parse(opts.body);
+    return jsonResponse(buyPayload());
+  };
+  const r = await provider().rentNumber({
+    serviceId: "whatsapp", service: "WhatsApp", countryCode: "AU", serverId: "global",
+    providerItemRef: "2119", expectedProviderPrice: 11,
+  });
+  expect(fetchCalls.length === 1 && parseUrl(fetchCalls[0]).pathname === "/api/v1/buy/create", `calls=${fetchCalls.map((c) => c.url)}`);
+  expect(buyBody.app_id === 2119, `buyBody=${JSON.stringify(buyBody)}`);
+  expect(r.price === 11, `price=${r.price}`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed.`);

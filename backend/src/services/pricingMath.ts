@@ -10,7 +10,7 @@ export const MIN_CUSTOMER_PRICE_USD = 0.1;
 /** Convert a provider cost to USD. USDT is treated as 1:1 with USD. */
 export function providerPriceToUsd(
   providerPrice: number,
-  currency: "USDT" | "CNY",
+  currency: "USDT" | "CNY" | "USD",
   apiccCnyUsdRate: number,
 ): number {
   return currency === "CNY" ? providerPrice * apiccCnyUsdRate : providerPrice;
@@ -23,7 +23,7 @@ export function customerPriceFromUsd(providerPriceUsd: number, markupPercent: nu
 
 /** Customer price directly from a provider price + currency. */
 export function customerPriceForProviderPrice(
-  entry: { providerPrice: number; currency: "USDT" | "CNY" },
+  entry: { providerPrice: number; currency: "USDT" | "CNY" | "USD" },
   markupPercent: number,
   apiccCnyUsdRate: number,
 ): number {

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useStore } from "@/lib/store";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/format";
 export default function Referrals() {
   const { referralCode, referrals, setNotify } = useStore();
   const [copied, setCopied] = useState(false);

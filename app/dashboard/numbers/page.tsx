@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/format";
 function copy(text: string, setCopied: (s: string) => void, label: string) { navigator.clipboard?.writeText(text).then(() => setCopied(label)).catch(() => setCopied(label)); }
 export default function Numbers() {
   const { activations, cancelActivation, simulateSms, setNotify } = useStore();

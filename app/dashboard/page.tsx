@@ -1,7 +1,10 @@
 "use client";
 import Link from "next/link";
 import { useStore } from "@/lib/store";
-import { ACTIVITY, fmt, SERVERS } from "@/lib/data";
+import { useEffect, useState } from "react";
+import { getCatalog, type ApiCatalog } from "@/lib/api";
+import { fmt } from "@/lib/format";
+import { SERVERS } from "@/lib/servers";
 
 const STAT_ICONS: Record<string, React.ReactNode> = {
   wallet: (<path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />),
@@ -11,14 +14,21 @@ const STAT_ICONS: Record<string, React.ReactNode> = {
 };
 
 export default function Overview() {
-  const { user, balance, activations, transactions } = useStore();
+  const { user, balance, activations, transactions, backendMode } = useStore();
+  const [catalog, setCatalog] = useState<ApiCatalog | null>(null);
+  useEffect(() => {
+    if (!backendMode) { setCatalog(null); return; }
+    let cancelled = false;
+    getCatalog().then((c) => { if (!cancelled) setCatalog(c); }).catch(() => { if (!cancelled) setCatalog(null); });
+    return () => { cancelled = true; };
+  }, [backendMode]);
   const active = activations.filter(a => a.status === "listening" || a.status === "received");
   const received = activations.filter(a => a.status === "received").length;
   const spent = transactions.filter(t => t.type === "purchase").reduce((s, t) => s + Math.abs(t.amount), 0);
   const stats = [
     { l: "Wallet balance", v: fmt(balance), s: "Ready to spend", icon: "wallet", tint: "bg-indigo-50 text-indigo-600 ring-indigo-600/10" },
     { l: "Active numbers", v: String(active.length), s: "Listening for SMS", icon: "phone", tint: "bg-emerald-50 text-emerald-600 ring-emerald-600/10" },
-    { l: "Codes received", v: String(received), s: "All time in this demo", icon: "check", tint: "bg-violet-50 text-violet-600 ring-violet-600/10" },
+    { l: "Codes received", v: String(received), s: "All time", icon: "check", tint: "bg-violet-50 text-violet-600 ring-violet-600/10" },
     { l: "Total spent", v: fmt(spent), s: "On numbers", icon: "receipt", tint: "bg-amber-50 text-amber-600 ring-amber-600/10" },
   ];
   return (
@@ -116,7 +126,7 @@ export default function Overview() {
             <Link key={s.id} href="/dashboard/buy" className="group rounded-2xl border border-slate-200 p-4 transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-lift">
               <p className="font-display font-bold text-slate-900">{s.name}</p>
               <p className="mt-0.5 text-xs text-slate-500">{s.tag}</p>
-              <p className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-indigo-600">From $0.10
+              <p className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-indigo-600">{(() => { const offers = catalog?.catalog?.servers?.[s.id]?.offers ?? []; return offers.length ? `From ${fmt(Math.min(...offers.map((o) => o.price)))}` : "View live prices"; })()}
                 <svg className="h-4 w-4 transition-transform group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
               </p>
             </Link>
@@ -124,20 +134,6 @@ export default function Overview() {
         </div>
       </div>
 
-      <div className="card p-5 sm:p-6">
-        <h2 className="section-title">Codes landing right now <span className="font-sans text-xs font-normal text-slate-400">(demo feed)</span></h2>
-        <div className="mt-4 divide-y divide-slate-100">
-          {ACTIVITY.slice(0, 4).map((a, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm first:pt-0 last:pb-0">
-              <span className="w-20 text-xs text-slate-400">{a.time}</span>
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-50 font-display text-[11px] font-bold text-indigo-700">{a.service.charAt(0)}</span>
-              <span className="font-semibold text-slate-900">{a.service}</span>
-              <span className="font-mono text-xs text-slate-500">{a.number}</span>
-              <span className="ml-auto rounded-lg bg-emerald-50 px-2.5 py-1 font-mono text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{a.code}</span>
-            </div>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }

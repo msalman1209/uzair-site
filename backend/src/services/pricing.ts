@@ -1,17 +1,7 @@
 import { config } from "../config";
-import {
-  CATEGORIES,
-  COUNTRIES,
-  SERVICES,
-  SERVERS,
-  priceFor,
-  type Country,
-  type Server,
-  type Service,
-} from "../data/catalog";
-import { toServiceSlug } from "../providers/icksms";
-import { providerForServer, SERVER_IDS, type ServerId } from "../providers/registry";
-import type { NumberProvider, ProviderServicePrice } from "../providers/types";
+import { SERVERS, serverById, type Server, type ServerId } from "../servers";
+import { providerForServer, SERVER_IDS } from "../providers/registry";
+import type { NumberProvider, ProviderCatalogOffer } from "../providers/types";
 import { ApiError } from "../utils";
 import {
   customerPriceForProviderPrice as customerPriceForProviderPriceMath,
@@ -23,67 +13,74 @@ import {
 export { MIN_CUSTOMER_PRICE_USD };
 
 /**
- * Live customer pricing (Muhammad's decision, 2026-12-26).
+ * Dynamic catalog + live customer pricing (Muhammad, 2026-12-26:
+ * "static data remove kero or sarea dynamic kero").
  *
- * When a server's provider is real AND configured, the customer price is
- * the provider's live cost converted to USD plus PRICE_MARKUP_PERCENT
- * (default 50):
+ * Services, countries, stock and prices all come from each server's
+ * provider through listCatalogOffers(). There is no static service,
+ * country or price list. The only static definitions are our four server
+ * products (src/servers.ts). The simulated provider synthesizes demo
+ * offers through the same interface.
  *
- *   icksms:  customer = max($0.10, round2(provider USDT × 1.20 at the default 20%))
- *   api.cc:  customer = max($0.10, round2(provider CNY × APICC_CNY_USD_RATE × 1.20 at the default 20%))
+ * Customer price = provider cost converted to USD + PRICE_MARKUP_PERCENT
+ * (default 20), rounded to cents with a $0.10 minimum:
+ *   icksms:  max($0.10, round2(provider USDT × 1.20))
+ *   api.cc:  max($0.10, round2(provider CNY × APICC_CNY_USD_RATE × 1.20))
  *
- * Provider prices are cached per provider for ~5 minutes with single-flight
- * de-duplication, so page loads never call a provider directly (api.cc
- * app/list is limited to 24/60s per token; icksms to 20/s). The catalog
- * endpoint and the buy flow read from this same cached source, so the price
- * charged is the catalog price.
+ * Provider offers are cached per provider for ~5 minutes with
+ * single-flight de-duplication (api.cc app/list is limited to 24/60s per
+ * token; icksms to 20/s), so page loads never call a provider directly.
+ * Catalog and buy read the same cached offers, and buy rents the exact
+ * provider item reference resolved server-side from the quoted offer.
  *
- * Honest fallback states — never a fake price:
- * - Provider simulated / not configured: the existing static catalog prices
- *   (demo numbers cost nothing, so there is no below-cost risk).
- * - Provider configured but the price fetch fails: the last good cache is
- *   served (marked stale internally); with no cache at all the server is
- *   marked unavailable and buys on it are blocked — a static price that
- *   might be below provider cost is never sold.
- * - Provider list succeeds but has no in-stock offer for a
- *   service/country: that combination's price is null (unavailable) and
- *   buying it is blocked with a no-stock error.
+ * Honest states — never a fake/static price:
+ * - Simulated provider: synthesized demo offers, labelled source=simulated.
+ * - Real provider not configured: server unavailable, provider not called.
+ * - Configured provider fetch fails: last good cache (stale), or with no
+ *   cache the server is unavailable and buys are blocked (503).
+ * - No in-stock offer for service/country: buy blocked (409).
  *
- * Provider cost and the markup percentage are operator-only information:
- * the public catalog response contains customer prices and availability
- * only. (The admin Providers endpoint may show the settings.)
+ * Provider cost, currency, markup and provider item references are
+ * operator/server-side only and are stripped from the public response.
  */
 
 export const PRICING_CACHE_TTL_MS = 5 * 60 * 1000;
-/** After a failed fetch, wait this long before calling the provider again. */
 export const PRICING_FAILURE_COOLDOWN_MS = 60 * 1000;
 
-export type PricingSource = "live" | "static" | "unavailable";
+export type PricingSource = "live" | "simulated" | "unavailable";
 
-interface PricedOffer {
+/** Internal priced offer (includes server-side-only cost/item reference). */
+export interface PricedOffer extends ProviderCatalogOffer {
+  customerPrice: number;
+}
+
+/** Public offer: customer price/stock only, no cost/markup/item reference. */
+export interface PublicCatalogOffer {
+  serviceId: string;
   serviceName: string;
   countryCode: string;
-  /** What our customer pays, USD. */
-  customerPrice: number;
+  countryName: string;
+  price: number;
+  stock: number | null;
+  validityLabel: string | null;
+  minDays: number | null;
+  maxDays: number | null;
 }
 
 export interface ServerPricing {
   serverId: ServerId;
   providerId: string;
   source: PricingSource;
-  /** False only when a configured provider's prices cannot be fetched. */
   available: boolean;
-  /** True when serving the last good cache after a failed refresh. */
   stale: boolean;
-  /** When the live prices were fetched (ms epoch); null for static. */
   updatedAt: number | null;
-  /** Key: `${serviceName}|${countryCode}`. Missing key = unavailable combo. */
-  prices: Map<string, PricedOffer>;
+  /** Key: `${serviceId}|${countryCode}`. */
+  offers: Map<string, PricedOffer>;
 }
 
 interface CacheEntry {
   fetchedAt: number;
-  prices: Map<string, PricedOffer>;
+  offers: Map<string, PricedOffer>;
 }
 
 interface ProviderCacheState {
@@ -101,16 +98,14 @@ export interface PricingOptions {
   providerForServer?: (serverId: string) => NumberProvider;
 }
 
-/** Convert a provider cost to USD. USDT is treated as 1:1 with USD. */
 export function providerPriceToUsd(
   providerPrice: number,
-  currency: ProviderServicePrice["currency"],
+  currency: ProviderCatalogOffer["currency"],
   apiccCnyUsdRate: number = config.apiccCnyUsdRate,
 ): number {
   return providerPriceToUsdMath(providerPrice, currency, apiccCnyUsdRate);
 }
 
-/** Customer price from a USD provider cost: markup added, cents, $0.10 floor. */
 export function customerPriceFromUsd(
   providerPriceUsd: number,
   markupPercent: number = config.priceMarkupPercent,
@@ -118,16 +113,16 @@ export function customerPriceFromUsd(
   return customerPriceFromUsdMath(providerPriceUsd, markupPercent);
 }
 
-/** Customer price directly from a normalized provider price entry. */
 export function customerPriceForProviderPrice(
-  entry: Pick<ProviderServicePrice, "providerPrice" | "currency">,
+  entry: Pick<ProviderCatalogOffer, "providerPrice" | "currency">,
   markupPercent: number = config.priceMarkupPercent,
   apiccCnyUsdRate: number = config.apiccCnyUsdRate,
 ): number {
   return customerPriceForProviderPriceMath(entry, markupPercent, apiccCnyUsdRate);
 }
 
-const priceKey = (serviceName: string, countryCode: string) => `${serviceName}|${countryCode}`;
+const offerKey = (serviceId: string, countryCode: string) =>
+  `${serviceId}|${countryCode.toUpperCase()}`;
 
 export class PricingService {
   private readonly markupPercent: number;
@@ -147,57 +142,37 @@ export class PricingService {
     this.resolveProvider = options.providerForServer ?? providerForServer;
   }
 
-  /** Static demo-catalog prices for one server (provider not live). */
-  private staticPricing(server: Server, providerId: string): ServerPricing {
-    const prices = new Map<string, PricedOffer>();
-    for (const service of SERVICES) {
-      for (const country of COUNTRIES) {
-        prices.set(priceKey(service.name, country.code), {
-          serviceName: service.name,
-          countryCode: country.code,
-          customerPrice: priceFor(service, server, country),
-        });
-      }
-    }
-    return {
-      serverId: server.id,
-      providerId,
-      source: "static",
-      available: true,
-      stale: false,
-      updatedAt: null,
-      prices,
-    };
-  }
-
-  /** Build the priced-offer map from normalized provider entries. */
-  private buildLivePrices(entries: ProviderServicePrice[]): Map<string, PricedOffer> {
-    const prices = new Map<string, PricedOffer>();
+  private buildPricedOffers(entries: ProviderCatalogOffer[]): Map<string, PricedOffer> {
+    const offers = new Map<string, PricedOffer>();
     for (const entry of entries) {
+      if (!entry.serviceId || !entry.serviceName || !entry.countryCode) continue;
       if (!Number.isFinite(entry.providerPrice) || entry.providerPrice <= 0) continue;
       if (typeof entry.stock === "number" && entry.stock <= 0) continue;
-      const service = SERVICES.find((s) => toServiceSlug(s.name) === entry.serviceSlug);
-      const country = COUNTRIES.find((c) => c.code === entry.countryCode);
-      if (!service || !country) continue;
-      const key = priceKey(service.name, country.code);
       const customerPrice = customerPriceForProviderPrice(
         entry,
         this.markupPercent,
         this.apiccCnyUsdRate,
       );
-      const existing = prices.get(key);
-      if (!existing || customerPrice < existing.customerPrice) {
-        prices.set(key, { serviceName: service.name, countryCode: country.code, customerPrice });
+      const priced: PricedOffer = {
+        ...entry,
+        countryCode: entry.countryCode.toUpperCase(),
+        customerPrice,
+      };
+      const key = offerKey(priced.serviceId, priced.countryCode);
+      const existing = offers.get(key);
+      if (
+        !existing ||
+        priced.customerPrice < existing.customerPrice ||
+        (priced.customerPrice === existing.customerPrice &&
+          (priced.maxDays ?? 0) > (existing.maxDays ?? 0))
+      ) {
+        offers.set(key, priced);
       }
     }
-    return prices;
+    return offers;
   }
 
-  /**
-   * Live prices for a configured real provider, from cache when fresh.
-   * Returns null when the fetch fails and there is no cache to serve.
-   */
-  private async livePrices(
+  private async providerOffers(
     provider: NumberProvider,
   ): Promise<{ entry: CacheEntry; stale: boolean } | null> {
     let state = this.cacheByProvider.get(provider.id);
@@ -210,18 +185,15 @@ export class PricingService {
       return { entry: state.entry, stale: false };
     }
     if (state.lastFailureAt !== null && now - state.lastFailureAt < this.failureCooldownMs) {
-      // Do not hammer a failing/rate-limited provider on every request.
       return state.entry ? { entry: state.entry, stale: true } : null;
     }
     if (!state.inflight) {
-      const fetchPrices = (async (): Promise<CacheEntry> => {
-        const entries = await provider.listPrices();
-        return { fetchedAt: this.now(), prices: this.buildLivePrices(entries) };
+      const fetchOffers = (async (): Promise<CacheEntry> => {
+        const entries = await provider.listCatalogOffers();
+        return { fetchedAt: this.now(), offers: this.buildPricedOffers(entries) };
       })();
-      state.inflight = fetchPrices;
-      // Single-flight bookkeeping: every concurrent caller awaits the same
-      // promise; the cache/cooldown update happens exactly once here.
-      fetchPrices.then(
+      state.inflight = fetchOffers;
+      fetchOffers.then(
         (entry) => {
           state!.entry = entry;
           state!.lastFailureAt = null;
@@ -231,9 +203,9 @@ export class PricingService {
           state!.lastFailureAt = this.now();
           state!.inflight = null;
           console.warn(
-            `[backend] Live price fetch failed for provider "${provider.id}": ${
+            `[backend] Live catalog fetch failed for provider "${provider.id}": ${
               e instanceof Error ? e.message : "unknown error"
-            }${state!.entry ? " — serving last good cached prices" : " — prices unavailable"}`,
+            }${state!.entry ? " — serving last good cached catalog" : " — catalog unavailable"}`,
           );
         },
       );
@@ -246,15 +218,10 @@ export class PricingService {
     }
   }
 
-  /** Pricing state for one server (live / static / unavailable). */
   async getServerPricing(serverId: string, provider?: NumberProvider): Promise<ServerPricing> {
-    const server = SERVERS.find((s) => s.id === serverId) ?? SERVERS[3];
+    const server = serverById(serverId);
     const resolved = provider ?? this.resolveProvider(server.id);
-    if (!resolved.isReal || !resolved.isConfigured()) {
-      return this.staticPricing(server, resolved.id);
-    }
-    const live = await this.livePrices(resolved);
-    if (!live) {
+    if (resolved.isReal && !resolved.isConfigured()) {
       return {
         serverId: server.id,
         providerId: resolved.id,
@@ -262,109 +229,149 @@ export class PricingService {
         available: false,
         stale: false,
         updatedAt: null,
-        prices: new Map(),
+        offers: new Map(),
+      };
+    }
+    const result = await this.providerOffers(resolved);
+    if (!result) {
+      return {
+        serverId: server.id,
+        providerId: resolved.id,
+        source: "unavailable",
+        available: false,
+        stale: false,
+        updatedAt: null,
+        offers: new Map(),
       };
     }
     return {
       serverId: server.id,
       providerId: resolved.id,
-      source: "live",
+      source: resolved.isReal ? "live" : "simulated",
       available: true,
-      stale: live.stale,
-      updatedAt: live.entry.fetchedAt,
-      prices: live.entry.prices,
+      stale: result.stale,
+      updatedAt: result.entry.fetchedAt,
+      offers: result.entry.offers,
     };
   }
 
-  /** Pricing for all four servers (same-provider servers share one fetch). */
   async getAllServerPricing(): Promise<ServerPricing[]> {
     return Promise.all(SERVER_IDS.map((serverId) => this.getServerPricing(serverId)));
   }
 
   /**
-   * The price a buy on this server/service/country must charge — read from
-   * the same cached pricing source the catalog endpoint serves. Throws an
-   * honest ApiError when prices are unavailable or the combination has no
-   * in-stock provider offer; the buy must then not proceed.
+   * Quote the exact dynamic offer a buy must charge and rent. The returned
+   * offer includes server-side-only provider cost/item reference for the
+   * buy route; it must never be serialized to the customer as-is.
    */
   async quoteBuyPrice(input: {
-    service: Service;
-    country: Country;
-    server: Server;
+    serverId: string;
+    serviceId: string;
+    countryCode: string;
     provider?: NumberProvider;
-  }): Promise<{ price: number; source: PricingSource; stale: boolean }> {
-    const pricing = await this.getServerPricing(input.server.id, input.provider);
+  }): Promise<{ price: number; source: PricingSource; stale: boolean; offer: PricedOffer }> {
+    const server = serverById(input.serverId);
+    const pricing = await this.getServerPricing(server.id, input.provider);
     if (!pricing.available) {
       throw new ApiError(
         503,
-        `Prices for ${input.server.name} are temporarily unavailable — please try again in a few minutes.`,
+        `Prices for ${server.name} are temporarily unavailable — please try again in a few minutes.`,
       );
     }
-    const offer = pricing.prices.get(priceKey(input.service.name, input.country.code));
+    const offer = pricing.offers.get(offerKey(input.serviceId, input.countryCode));
     if (!offer) {
       throw new ApiError(
         409,
-        `No ${input.service.name} numbers available for ${input.country.name} on ${input.server.name} right now — try another service or country.`,
+        `No numbers available for that service/country on ${server.name} right now — try another service, country or server.`,
       );
     }
-    return { price: offer.customerPrice, source: pricing.source, stale: pricing.stale };
+    return { price: offer.customerPrice, source: pricing.source, stale: pricing.stale, offer };
+  }
+
+  private publicServerCatalog(pricing: ServerPricing) {
+    const offers: PublicCatalogOffer[] = [...pricing.offers.values()]
+      .map((offer) => ({
+        serviceId: offer.serviceId,
+        serviceName: offer.serviceName,
+        countryCode: offer.countryCode,
+        countryName: offer.countryName,
+        price: offer.customerPrice,
+        stock: offer.stock,
+        validityLabel: offer.validityLabel ?? null,
+        minDays: offer.minDays ?? null,
+        maxDays: offer.maxDays ?? null,
+      }))
+      .sort(
+        (a, b) =>
+          a.serviceName.localeCompare(b.serviceName) ||
+          a.countryName.localeCompare(b.countryName) ||
+          a.price - b.price,
+      );
+
+    const servicesById = new Map<string, { id: string; name: string; countries: string[]; offerCount: number }>();
+    const countriesByCode = new Map<string, { code: string; name: string; offerCount: number }>();
+    for (const offer of offers) {
+      const service = servicesById.get(offer.serviceId) ?? {
+        id: offer.serviceId,
+        name: offer.serviceName,
+        countries: [],
+        offerCount: 0,
+      };
+      if (!service.countries.includes(offer.countryCode)) service.countries.push(offer.countryCode);
+      service.offerCount++;
+      servicesById.set(offer.serviceId, service);
+
+      const country = countriesByCode.get(offer.countryCode) ?? {
+        code: offer.countryCode,
+        name: offer.countryName,
+        offerCount: 0,
+      };
+      country.offerCount++;
+      countriesByCode.set(offer.countryCode, country);
+    }
+
+    return {
+      available: pricing.available,
+      source: pricing.source,
+      stale: pricing.stale,
+      updatedAt: pricing.updatedAt ? new Date(pricing.updatedAt).toISOString() : null,
+      serviceCount: servicesById.size,
+      countryCount: countriesByCode.size,
+      offerCount: offers.length,
+      services: [...servicesById.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      countries: [...countriesByCode.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      offers,
+    };
   }
 
   /**
-   * Public catalog response. Backward-compatible top-level fields plus a
-   * `pricing` block with per-server customer prices (USD) and availability.
-   * A null price means that service/country is unavailable on that server.
-   * Provider cost, provider identity, and the markup are never included.
+   * Public dynamic catalog. Per server: provider-derived services,
+   * countries and offers with customer prices (USD) and stock. Provider
+   * cost, currency, markup and item references are never included.
    */
   async buildCatalogResponse() {
     const all = await this.getAllServerPricing();
-    const pricingServers: Record<
-      string,
-      {
-        available: boolean;
-        stale: boolean;
-        updatedAt: string | null;
-        prices: Record<string, Record<string, number | null>>;
-      }
-    > = {};
-    for (const pricing of all) {
-      const prices: Record<string, Record<string, number | null>> = {};
-      for (const service of SERVICES) {
-        const byCountry: Record<string, number | null> = {};
-        for (const country of COUNTRIES) {
-          byCountry[country.code] =
-            pricing.prices.get(priceKey(service.name, country.code))?.customerPrice ?? null;
-        }
-        prices[service.name] = byCountry;
-      }
-      pricingServers[pricing.serverId] = {
-        available: pricing.available,
-        stale: pricing.stale,
-        updatedAt: pricing.updatedAt ? new Date(pricing.updatedAt).toISOString() : null,
-        prices,
-      };
-    }
+    const servers: Record<string, ReturnType<PricingService["publicServerCatalog"]>> = {};
+    for (const pricing of all) servers[pricing.serverId] = this.publicServerCatalog(pricing);
     return {
       servers: SERVERS,
-      services: SERVICES,
-      categories: CATEGORIES,
-      countries: COUNTRIES,
-      pricing: {
+      catalog: {
         currency: "USD",
-        servers: pricingServers,
+        servers,
       },
       priceFormula: "Customer prices are calculated server-side in USD and shown before purchase.",
     };
   }
 }
 
-/** Shared instance used by the catalog and buy routes (one cache). */
 export const pricingService = new PricingService();
-
 export const getCatalogResponse = () => pricingService.buildCatalogResponse();
 export const quoteBuyPrice = (input: {
-  service: Service;
-  country: Country;
-  server: Server;
+  serverId: string;
+  serviceId: string;
+  countryCode: string;
   provider?: NumberProvider;
 }) => pricingService.quoteBuyPrice(input);
+
+// Re-exported for route typing convenience.
+export type { Server, ServerId };

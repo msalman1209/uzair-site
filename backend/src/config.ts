@@ -45,8 +45,8 @@ export const config = {
   apiccApiKey: process.env.APICC_API_KEY || "",
   apiccBaseUrl: process.env.APICC_BASE_URL || "https://api.cc",
   // Live customer pricing. When a real provider is configured, its provider
-  // price is converted to USD and this percentage is added. Muhammad chose
-  // 50% on 2026-12-26; changing the env var + restarting changes pricing.
+  // price is converted to USD and this percentage is added. Muhammad set
+  // 20% on 2026-12-26; changing the env var + restarting changes pricing.
   priceMarkupPercent: envNumber("PRICE_MARKUP_PERCENT", 20, (v) => v >= 0 && v <= 1000),
   // api.cc amounts are yuan-implied (no currency code in its docs). This is
   // an approximate CNY -> USD rate (USD per 1 CNY) and must be kept current

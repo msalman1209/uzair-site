@@ -1,6 +1,13 @@
 import { config } from "../config";
-import { COUNTRIES, SERVICES } from "../data/catalog";
-import type { NumberProvider, ProviderServicePrice, ProviderSms, RentNumberInput, RentedNumber } from "./types";
+import {
+  COUNTRY_ALIASES,
+  countryMatches,
+  normalizeCountry,
+  normalizeService,
+  serviceNameMatches,
+  toServiceSlug,
+} from "./catalogNormalize";
+import type { NumberProvider, ProviderCatalogOffer, ProviderSms, RentNumberInput, RentedNumber } from "./types";
 import { ProviderError, type ProviderErrorKind } from "./types";
 
 /**
@@ -67,79 +74,18 @@ const MIN_CALL_GAP_MS = 100;
  * hold one of the 20 concurrent connections long; our backend polls on read. */
 const CODE_WAIT_SECONDS = 5;
 
-/**
- * Map our catalog service names to the provider's service slug.
- * The market rows carry `name` (e.g. "WhatsApp") and `project` (the slug);
- * matching is done by slug on either field (see serviceMatches below).
- */
-const SERVICE_SLUG_OVERRIDES: Record<string, string> = {
-  "X (Twitter)": "twitter",
-  "Cash App": "cash-app",
-  "Epic Games": "epic-games",
-};
+export { COUNTRY_ALIASES, countryMatches, toServiceSlug };
 
-export function toServiceSlug(serviceName: string): string {
-  const override = SERVICE_SLUG_OVERRIDES[serviceName];
-  if (override) return override;
-  return serviceName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-/**
- * Country aliases for matching a market row's `country` (a name like "USA"
- * or "United States") against our ISO country code. The market's country
- * param is a fuzzy name filter, so exact icksms spellings are not relied on.
- */
-export const COUNTRY_ALIASES: Record<string, string[]> = {
-  US: ["united states", "usa", "us", "america", "united states of america"],
-  GB: ["united kingdom", "uk", "gb", "great britain", "england"],
-  CA: ["canada", "ca"],
-  IN: ["india", "in"],
-  PK: ["pakistan", "pk"],
-  DE: ["germany", "de", "deutschland"],
-  FR: ["france", "fr"],
-  NL: ["netherlands", "nl", "holland"],
-  BR: ["brazil", "br", "brasil"],
-  NG: ["nigeria", "ng"],
-  ID: ["indonesia", "id"],
-  PH: ["philippines", "ph"],
-  AU: ["australia", "au"],
-  TR: ["turkey", "tr", "turkiye", "türkiye"],
-  UA: ["ukraine", "ua"],
-};
-
-export function countryMatches(rowCountry: string | undefined, isoCode: string): boolean {
-  if (!rowCountry) return false;
-  const row = rowCountry.trim().toLowerCase();
-  if (!row) return false;
-  if (row === isoCode.toLowerCase()) return true;
-  const aliases = COUNTRY_ALIASES[isoCode.toUpperCase()] ?? [];
-  if (aliases.includes(row)) return true;
-  // Fuzzy phrase match for long aliases only (covers "USA" vs "United
-  // States" via the alias list, and spellings like "United States of
-  // America"). Short codes ("us", "ca", "in", ...) must match a whole word:
-  // substring matching would claim "Australia" is US ("a-US-tralia").
-  const words = row.split(/[^a-zà-ÿ]+/).filter(Boolean);
-  return aliases.some((a) =>
-    a.length <= 3 ? words.includes(a) : row.includes(a) || a.includes(row),
-  );
-}
-
-function serviceMatches(row: MarketRow, slug: string, serviceName: string): boolean {
-  if (toServiceSlug(row.name) === slug) return true;
-  if (row.project && toServiceSlug(row.project) === slug) return true;
-  return row.name.trim().toLowerCase() === serviceName.trim().toLowerCase();
-}
-
-/** One market row from GET /api/v1/projects/market. */
+/** One market row from GET /api/v1/projects/market (live shape, 2026-12-26). */
 interface MarketTier {
   item_key: string;
-  name?: string;
-  days?: number;
-  unit_price: number;
-  stock_available?: number;
+  label?: string;
+  /** Live field is `price`; older docs/mocks used `unit_price`. */
+  price: number;
+  /** Live stock field is `available_count`. */
+  available_count?: number;
+  min_days?: number;
+  max_days?: number;
   is_available?: boolean;
 }
 
@@ -147,12 +93,17 @@ interface MarketRow {
   item_key: string;
   name: string;
   description?: string;
-  unit_price?: number;
-  stock_available?: number;
-  currency?: string;
   country?: string;
-  project?: string;
+  days_label?: string;
+  available_count?: number;
+  unit_price?: number;
   price_tiers?: MarketTier[];
+}
+
+function numberField(v: unknown): number | undefined {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
+  return undefined;
 }
 
 function parseMarketRows(payload: unknown): MarketRow[] {
@@ -165,68 +116,117 @@ function parseMarketRows(payload: unknown): MarketRow[] {
     if (typeof row.item_key !== "string" || typeof row.name !== "string") continue;
     const tiers = Array.isArray(row.price_tiers)
       ? (row.price_tiers as Record<string, unknown>[])
-          .filter((t) => t && typeof t === "object" && typeof t.item_key === "string" && typeof t.unit_price === "number")
-          .map((t) => ({
-            item_key: t.item_key as string,
-            name: typeof t.name === "string" ? t.name : undefined,
-            days: typeof t.days === "number" ? t.days : undefined,
-            unit_price: t.unit_price as number,
-            stock_available: typeof t.stock_available === "number" ? t.stock_available : undefined,
-            is_available: typeof t.is_available === "boolean" ? t.is_available : undefined,
-          }))
+          .filter((t) => t && typeof t === "object" && typeof t.item_key === "string")
+          .flatMap((t) => {
+            const price = numberField(t.price) ?? numberField(t.unit_price);
+            if (price === undefined) return [];
+            return [{
+              item_key: t.item_key as string,
+              label: typeof t.label === "string" ? t.label : typeof t.name === "string" ? t.name : undefined,
+              price,
+              available_count:
+                numberField(t.available_count) ?? numberField(t.stock_available) ?? numberField(t.stock),
+              min_days: numberField(t.min_days) ?? numberField(t.days),
+              max_days: numberField(t.max_days) ?? numberField(t.days),
+              is_available: typeof t.is_available === "boolean" ? t.is_available : undefined,
+            }];
+          })
       : [];
     rows.push({
       item_key: row.item_key,
       name: row.name,
       description: typeof row.description === "string" ? row.description : undefined,
-      unit_price: typeof row.unit_price === "number" ? row.unit_price : undefined,
-      stock_available: typeof row.stock_available === "number" ? row.stock_available : undefined,
-      currency: typeof row.currency === "string" ? row.currency : undefined,
       country: typeof row.country === "string" ? row.country : undefined,
-      project: typeof row.project === "string" ? row.project : undefined,
+      days_label: typeof row.days_label === "string" ? row.days_label : undefined,
+      available_count:
+        numberField(row.available_count) ?? numberField(row.stock_available) ?? numberField(row.stock),
+      unit_price: numberField(row.unit_price),
       price_tiers: tiers,
     });
   }
   return rows;
 }
 
+interface TierChoice {
+  itemKey: string;
+  unitPrice: number;
+  stock: number | null;
+  validityLabel: string | null;
+  minDays: number | null;
+  maxDays: number | null;
+  rowName: string;
+}
+
+function tierChoices(rows: MarketRow[]): (TierChoice & { serviceId: string; serviceName: string; countryCode: string; countryName: string })[] {
+  const choices: (TierChoice & { serviceId: string; serviceName: string; countryCode: string; countryName: string })[] = [];
+  for (const row of rows) {
+    const service = normalizeService(row.name);
+    const country = normalizeCountry(row.country);
+    if (!service || !country) continue;
+    for (const tier of row.price_tiers ?? []) {
+      if (tier.is_available === false) continue;
+      if (!Number.isFinite(tier.price) || tier.price <= 0) continue;
+      const stock = tier.available_count ?? row.available_count ?? null;
+      if (typeof stock === "number" && stock <= 0) continue;
+      const minDays = tier.min_days ?? null;
+      const maxDays = tier.max_days ?? null;
+      choices.push({
+        serviceId: service.id,
+        serviceName: service.name,
+        countryCode: country.code,
+        countryName: country.name,
+        itemKey: tier.item_key,
+        unitPrice: tier.price,
+        stock,
+        validityLabel:
+          tier.label || row.days_label || (minDays && maxDays ? `${minDays}-${maxDays} days` : null),
+        minDays,
+        maxDays,
+        rowName: row.name,
+      });
+    }
+  }
+  return choices;
+}
+
+function cheapestChoices(rows: MarketRow[]) {
+  const cheapest = new Map<string, ReturnType<typeof tierChoices>[number]>();
+  for (const choice of tierChoices(rows)) {
+    const key = `${choice.serviceId}|${choice.countryCode}`;
+    const existing = cheapest.get(key);
+    if (
+      !existing ||
+      choice.unitPrice < existing.unitPrice ||
+      (choice.unitPrice === existing.unitPrice && (choice.maxDays ?? 0) > (existing.maxDays ?? 0))
+    ) {
+      cheapest.set(key, choice);
+    }
+  }
+  return [...cheapest.values()];
+}
+
 /**
- * Pick the tier to order for a (service, country).
- *
- * Choice + reasoning: the CHEAPEST available tier. Our users buy a number
- * for one OTP (20-minute code window), so a longer rental buys nothing they
- * need — the cheapest tier (usually the shortest rental) keeps our provider
- * cost lowest, and what our user pays is the catalog retail price anyway.
- * Ties (same price) go to the LONGER rental — strictly more value for the
- * same money. Tiers flagged unavailable or with zero stock are skipped.
+ * Pick the tier to order for a (service, country) when no exact cached
+ * item reference was supplied. Cheapest in-stock tier wins; ties go to the
+ * longer rental. Matching uses the same normalization as the dynamic
+ * catalog, so "Gmail/Google/Youtube", carrier countries and Chinese
+ * country labels resolve identically in pricing and renting.
  */
 function findCheapestTier(
   rows: MarketRow[],
   service: string,
   countryCode: string,
-): { itemKey: string; unitPrice: number; days: number | null; rowName: string } {
-  const slug = toServiceSlug(service);
-  const matched = rows.filter((r) => serviceMatches(r, slug, service) && countryMatches(r.country, countryCode));
+  serviceId?: string,
+): TierChoice {
+  const wantedId = serviceId || toServiceSlug(service);
+  const matched = tierChoices(rows).filter(
+    (c) => c.serviceId === wantedId && c.countryCode === countryCode.toUpperCase(),
+  );
   if (matched.length === 0) {
     throw new ProviderError("no_stock", 409, `icksms has no ${service} numbers for ${countryCode} right now`);
   }
-  const tiers: { itemKey: string; unitPrice: number; days: number | null; rowName: string }[] = [];
-  for (const row of matched) {
-    for (const t of row.price_tiers ?? []) {
-      if (t.is_available === false) continue;
-      if (typeof t.stock_available === "number" && t.stock_available <= 0) continue;
-      tiers.push({ itemKey: t.item_key, unitPrice: t.unit_price, days: t.days ?? null, rowName: row.name });
-    }
-  }
-  if (tiers.length === 0) {
-    throw new ProviderError(
-      "no_stock",
-      409,
-      `icksms lists ${service} for ${countryCode} but no rental tier is available right now`,
-    );
-  }
-  tiers.sort((a, b) => a.unitPrice - b.unitPrice || (b.days ?? 0) - (a.days ?? 0));
-  return tiers[0];
+  matched.sort((a, b) => a.unitPrice - b.unitPrice || (b.maxDays ?? 0) - (a.maxDays ?? 0));
+  return matched[0];
 }
 
 /**
@@ -428,68 +428,54 @@ export class IckSmsProvider implements NumberProvider {
     return balance;
   }
 
-  /**
-   * Raw market payload from GET /api/v1/projects/market. Optional `country`
-   * is passed through as the API's fuzzy name filter (e.g. "USA").
-   */
-  async listServices(country?: string): Promise<unknown> {
-    const path = country ? withQuery(ENDPOINTS.services, { country }) : ENDPOINTS.services;
-    return this.request(path);
-  }
-
-  /**
-   * There is no dedicated countries endpoint — the distinct countries are
-   * derived from the market rows.
-   */
-  async listCountries(): Promise<unknown> {
-    const rows = await this.fetchMarketRows();
-    const countries = [...new Set(rows.map((r) => (r.country || "").trim()).filter(Boolean))];
-    return countries.sort((a, b) => a.localeCompare(b));
-  }
-
-  /**
-   * Normalized live prices for services/pricing.ts: for every catalog
-   * service/country present in the market, the cheapest in-stock rental
-   * tier in USDT (the same tier choice rentNumber makes). Rows for
-   * services/countries outside our catalog, unavailable tiers, and
-   * zero-stock tiers are skipped — pricing then marks that combination
-   * unavailable instead of inventing a price.
-   */
-  async listPrices(): Promise<ProviderServicePrice[]> {
-    const rows = await this.fetchMarketRows();
-    const cheapest = new Map<string, ProviderServicePrice>();
-    for (const row of rows) {
-      const country = COUNTRIES.find((c) => countryMatches(row.country, c.code));
-      if (!country) continue;
-      const service = SERVICES.find((s) => serviceMatches(row, toServiceSlug(s.name), s.name));
-      if (!service) continue;
-      for (const tier of row.price_tiers ?? []) {
-        if (tier.is_available === false) continue;
-        if (!Number.isFinite(tier.unit_price) || tier.unit_price <= 0) continue;
-        const stock = tier.stock_available ?? row.stock_available ?? null;
-        if (typeof stock === "number" && stock <= 0) continue;
-        const key = `${toServiceSlug(service.name)}|${country.code}`;
-        const existing = cheapest.get(key);
-        if (!existing || tier.unit_price < existing.providerPrice) {
-          cheapest.set(key, {
-            serviceName: service.name,
-            serviceSlug: toServiceSlug(service.name),
-            countryCode: country.code,
-            providerPrice: tier.unit_price,
-            currency: "USDT",
-            stock,
-          });
-        }
-      }
+  /** Dynamic services derived from live market offers. */
+  async listServices(): Promise<unknown> {
+    const offers = await this.listCatalogOffers();
+    const byId = new Map<string, { id: string; name: string; countries: string[] }>();
+    for (const offer of offers) {
+      const entry = byId.get(offer.serviceId) ?? { id: offer.serviceId, name: offer.serviceName, countries: [] };
+      if (!entry.countries.includes(offer.countryCode)) entry.countries.push(offer.countryCode);
+      byId.set(offer.serviceId, entry);
     }
-    return [...cheapest.values()].sort(
-      (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryCode.localeCompare(b.countryCode),
-    );
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Dynamic countries derived from live market offers. */
+  async listCountries(): Promise<unknown> {
+    const offers = await this.listCatalogOffers();
+    const byCode = new Map<string, { code: string; name: string }>();
+    for (const offer of offers) byCode.set(offer.countryCode, { code: offer.countryCode, name: offer.countryName });
+    return [...byCode.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Dynamic catalog offers for services/pricing.ts: every provider service
+   * and country in the live market, cheapest in-stock tier per pair.
+   * Live tier fields are `price` + `available_count` (verified from
+   * Muhammad's verify-provider output, 2026-12-26).
+   */
+  async listCatalogOffers(): Promise<ProviderCatalogOffer[]> {
+    const rows = await this.fetchMarketRows();
+    return cheapestChoices(rows)
+      .map((choice) => ({
+        serviceId: choice.serviceId,
+        serviceName: choice.serviceName,
+        countryCode: choice.countryCode,
+        countryName: choice.countryName,
+        providerPrice: choice.unitPrice,
+        currency: "USDT" as const,
+        stock: choice.stock,
+        providerItemRef: choice.itemKey,
+        validityLabel: choice.validityLabel,
+        minDays: choice.minDays,
+        maxDays: choice.maxDays,
+      }))
+      .sort((a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryName.localeCompare(b.countryName));
   }
 
   /**
    * READ-ONLY diagnostic for scripts/verify-provider.mjs: a compact raw
-   * sample of the market payload so a live listPrices() matching failure
+   * sample of the market payload so a live listCatalogOffers() matching failure
    * (0 priced combos despite a working key) can be diagnosed from the
    * actual field names/values. Prints field NAMES plus name/country/
    * price/stock values only — never the API key, never the full payload.
@@ -557,19 +543,24 @@ export class IckSmsProvider implements NumberProvider {
             .slice(0, 3)
             .map(
               (t) =>
-                ` {unit_price=${debugValue(t?.unit_price)} price=${debugValue(t?.price)} stock_available=${debugValue(t?.stock_available)} stock=${debugValue(t?.stock)} days=${debugValue(t?.days)} is_available=${debugValue(t?.is_available)}}`,
+                ` {price=${debugValue(t?.price ?? t?.unit_price)} available_count=${debugValue(t?.available_count ?? t?.stock_available ?? t?.stock)} label=${debugValue(t?.label)} min_days=${debugValue(t?.min_days)} max_days=${debugValue(t?.max_days)}}`,
             )
             .join("")
         : "price_tiers=(absent/not array)";
       lines.push(
         `    name=${debugValue(row.name)} project=${debugValue(row.project)} country=${debugValue(row.country)} ` +
-          `unit_price=${debugValue(row.unit_price)} stock_available=${debugValue(row.stock_available)} ${tierText}`,
+          `unit_price=${debugValue(row.unit_price)} available_count=${debugValue(row.available_count ?? row.stock_available)} ${tierText}`,
       );
     }
     const firstTier = rawRows
       .map((r) => (Array.isArray(r.price_tiers) ? r.price_tiers[0] : undefined))
       .find((t) => t && typeof t === "object") as Record<string, unknown> | undefined;
     if (firstTier) lines.push(`  first price_tiers[] entry field names: ${Object.keys(firstTier).join(", ")}`);
+    const offers = cheapestChoices(parsed);
+    lines.push(`  normalized dynamic offers: ${offers.length} service/country pairs`);
+    for (const offer of offers.slice(0, 10)) {
+      lines.push(`    offer ${offer.serviceName} (${offer.countryCode}) price=${offer.unitPrice} USDT stock=${offer.stock ?? "unknown"}`);
+    }
     return lines.join("\n");
   }
 
@@ -577,8 +568,17 @@ export class IckSmsProvider implements NumberProvider {
     // Orders MUST use a price_tiers[].item_key (the outer item_key /
     // unit_price are project info only), so resolve the service + country to
     // the cheapest available tier first, then buy that tier.
-    const rows = await this.fetchMarketRows();
-    const tier = findCheapestTier(rows, input.service, input.countryCode);
+    const tier = input.providerItemRef
+      ? {
+          itemKey: input.providerItemRef,
+          unitPrice: input.expectedProviderPrice ?? 0,
+          stock: null,
+          validityLabel: null,
+          minDays: null,
+          maxDays: null,
+          rowName: input.service,
+        }
+      : findCheapestTier(await this.fetchMarketRows(), input.service, input.countryCode, input.serviceId);
     const data = await this.request<Record<string, unknown>>(ENDPOINTS.rentNumber, {
       method: "POST",
       body: {
@@ -602,7 +602,7 @@ export class IckSmsProvider implements NumberProvider {
     }
     const expiresAt = asMsEpoch(first.expires_at_ts) ?? parseIsoDate(first.expires_at);
     // What the provider charged for this order (quantity 1).
-    const price = asNumber(pickField(data, ["charged_amount_usdt", "total_cost", "unit_price"])) ?? tier.unitPrice;
+    const price = asNumber(pickField(data, ["charged_amount_usdt", "total_cost", "unit_price"])) ?? (tier.unitPrice > 0 ? tier.unitPrice : null);
     return {
       providerActivationId: orderId,
       number,

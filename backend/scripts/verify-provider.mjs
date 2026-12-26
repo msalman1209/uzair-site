@@ -86,9 +86,9 @@ async function printDebugSample(providerName, provider) {
 
 /** Print up to 10 popular-service live prices: provider cost -> USD -> our price. */
 function printPriceSample(providerName, entries) {
-  const popular = ["WhatsApp", "Telegram", "Google", "TikTok", "Instagram", "Facebook", "PayPal", "OpenAI", "Discord", "Snapchat"];
+  const popular = ["whatsapp", "telegram", "google", "tiktok", "instagram", "facebook", "paypal", "openai-chatgpt", "discord", "snapchat"];
   const rank = (e) => {
-    const i = popular.indexOf(e.serviceName);
+    const i = popular.indexOf(e.serviceId);
     return i === -1 ? popular.length : i;
   };
   const sorted = [...entries].sort((a, b) =>
@@ -102,9 +102,9 @@ function printPriceSample(providerName, entries) {
   const seenServices = new Set();
   for (const e of sorted) {
     if (sample.length >= 10) break;
-    if (rank(e) < popular.length && !seenServices.has(e.serviceName)) {
+    if (rank(e) < popular.length && !seenServices.has(e.serviceId)) {
       sample.push(e);
-      seenServices.add(e.serviceName);
+      seenServices.add(e.serviceId);
     }
   }
   for (const e of sorted) {
@@ -112,7 +112,7 @@ function printPriceSample(providerName, entries) {
     if (!sample.includes(e)) sample.push(e);
   }
   if (sample.length === 0) {
-    console.log(`${providerName} prices: no in-stock catalog service/country prices returned`);
+    console.log(`${providerName} prices: no dynamic in-stock service/country offers returned`);
     return;
   }
   console.log(`${providerName} live price sample (provider cost -> USD -> customer price at +${markupPercent}%):`);
@@ -157,8 +157,8 @@ if (!icksmsKeySet) {
   try {
     const balance = await provider.getBalance();
     console.log(`icksms balance: ${balance} USDT`);
-    const prices = await provider.listPrices();
-    console.log(`icksms prices: ${prices.length} in-stock catalog service/country prices returned`);
+    const prices = await provider.listCatalogOffers();
+    console.log(`icksms prices: ${prices.length} dynamic in-stock service/country offers returned`);
     printPriceSample("icksms", prices);
     if (prices.length === 0 || debugFlag) await printDebugSample("icksms", provider);
     console.log("icksms OK: reachable and answering with this key.");
@@ -185,8 +185,8 @@ if (!apiccKeySet) {
     const balance = await provider.getBalance();
     // Plain number; the docs name no currency code (yuan implied).
     console.log(`api.cc balance: ${balance} (plain number, yuan implied — no currency code in the docs)`);
-    const prices = await provider.listPrices();
-    console.log(`api.cc prices: ${prices.length} in-stock catalog service/country prices returned`);
+    const prices = await provider.listCatalogOffers();
+    console.log(`api.cc prices: ${prices.length} dynamic in-stock service/country offers returned`);
     printPriceSample("api.cc", prices);
     if (prices.length === 0 || debugFlag) await printDebugSample("api.cc", provider);
     console.log("api.cc OK: reachable and answering with this token.");

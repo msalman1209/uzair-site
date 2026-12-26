@@ -165,23 +165,51 @@ export const submitTopup = (id: string, txRef?: string) =>
     { method: "POST", body: { txRef: txRef || "" } },
   );
 
-// --- Catalog ---
-export interface ApiCatalogServerPricing {
+// --- Catalog (dynamic provider data; no static service/country/price list) ---
+export interface ApiCatalogOffer {
+  serviceId: string;
+  serviceName: string;
+  countryCode: string;
+  countryName: string;
+  /** Customer price in USD. */
+  price: number;
+  stock: number | null;
+  validityLabel: string | null;
+  minDays: number | null;
+  maxDays: number | null;
+}
+
+export interface ApiCatalogService {
+  id: string;
+  name: string;
+  countries: string[];
+  offerCount: number;
+}
+
+export interface ApiCatalogCountry {
+  code: string;
+  name: string;
+  offerCount: number;
+}
+
+export interface ApiCatalogServer {
   available: boolean;
+  source: "live" | "simulated" | "unavailable";
   stale: boolean;
   updatedAt: string | null;
-  /** Customer prices in USD: prices[serviceName][countryCode]; null = unavailable. */
-  prices: Record<string, Record<string, number | null>>;
+  serviceCount: number;
+  countryCount: number;
+  offerCount: number;
+  services: ApiCatalogService[];
+  countries: ApiCatalogCountry[];
+  offers: ApiCatalogOffer[];
 }
 
 export interface ApiCatalog {
   servers: unknown[];
-  services: unknown[];
-  categories: string[];
-  countries: unknown[];
-  pricing: {
+  catalog: {
     currency: string;
-    servers: Record<string, ApiCatalogServerPricing>;
+    servers: Record<string, ApiCatalogServer>;
   };
   priceFormula: string;
 }
@@ -189,7 +217,7 @@ export interface ApiCatalog {
 export const getCatalog = () => apiFetch<ApiCatalog>("/api/catalog");
 
 // --- Numbers ---
-export const buyNumber = (body: { service: string; countryCode: string; serverId: string }) =>
+export const buyNumber = (body: { serviceId: string; service?: string; countryCode: string; serverId: string }) =>
   apiFetch<{ activation: ApiActivation }>("/api/numbers/buy", { method: "POST", body });
 export const listNumbers = () => apiFetch<{ activations: ApiActivation[] }>("/api/numbers");
 export const getNumber = (id: string) => apiFetch<{ activation: ApiActivation }>(`/api/numbers/${id}`);

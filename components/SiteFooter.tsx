@@ -7,11 +7,11 @@ export default function SiteFooter() {
       <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-5">
         <div className="lg:col-span-2">
           <Logo dark />
-          <p className="mt-4 max-w-sm text-sm leading-6">Virtual numbers for instant OTP verification. One account, four servers, thousands of numbers.</p>
+          <p className="mt-4 max-w-sm text-sm leading-6">Virtual numbers for instant OTP verification. One account, four servers, live provider catalog.</p>
           <div className="mt-5 flex flex-wrap gap-2">
-            <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">1,000+ services</span>
-            <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">200+ countries</span>
-            <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">From $0.10</span>
+            <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">Live services</span>
+            <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">Live countries</span>
+            <span className="badge !bg-white/10 !text-slate-300 !ring-white/10">Live prices &amp; stock</span>
           </div>
         </div>
         <div>
@@ -43,7 +43,7 @@ export default function SiteFooter() {
       </div>
       <div className="border-t border-white/10">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-5 text-xs text-slate-500 sm:flex-row sm:px-6">
-          <span>© 2026 NEXTPVA demo. Demo clone built for illustration — SMS codes are simulated. No real phone numbers or SMS provider are connected.</span>
+          <span>© 2026 NEXTPVA. Services, countries, stock and prices are refreshed from the live provider catalog.</span>
           <span>Email only — no ID documents.</span>
         </div>
       </div>
