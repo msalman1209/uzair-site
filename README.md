@@ -15,7 +15,8 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
 - **Dashboard (`/dashboard`)** — dark sidebar + light content, mobile-collapsible.
   - **Overview** — balance, active numbers, codes received, total spent, recent transactions.
   - **Buy Number** — 4 server tabs, 48+ services with search + category filter,
-    15 countries, price shown before you confirm. Buying deducts from the wallet
+    15 countries, price shown before you confirm. Prices come from the
+    backend catalog API (see "Pricing" below). Buying deducts from the wallet
     and creates an activation.
   - **My Numbers** — activation cards with countdown, copy number/code/API link,
     simulated SMS code arriving ~7 seconds after purchase (or via
@@ -47,6 +48,28 @@ A localStorage demo mode exists **only** behind the explicit build-time flag
 persistent "Demo mode — fake data, not real accounts" banner is shown on every
 page. Default (flag unset or `0`) = no demo, ever. Never set this flag on a
 live/production deployment.
+
+## Pricing — live provider prices + markup
+
+Customer prices are calculated server-side (`backend/src/services/pricing.ts`)
+and served by `GET /api/catalog`; the buy page renders them and the buy flow
+charges from the same cached source.
+
+- When a server's provider is real and configured (icksms / api.cc key set),
+  the price is the provider's live cost converted to USD **plus
+  `PRICE_MARKUP_PERCENT`** (default **50** — provider $1.00 → customer $1.50),
+  rounded to cents with a $0.10 minimum. icksms prices are USDT (treated as
+  USD 1:1); api.cc prices are yuan-implied and converted with
+  `APICC_CNY_USD_RATE` (default 0.14, keep it current yourself).
+- Provider prices are cached server-side for ~5 minutes (single-flight), so
+  page loads never call a provider directly.
+- If a configured provider's prices cannot be fetched, the last good cache
+  is served; with no cache, that server shows "Temporarily unavailable" and
+  buys are blocked — a guessed/below-cost price is never sold.
+- While no provider key is configured (simulated/demo), the existing static
+  catalog prices apply. Provider cost and the markup are never shown to
+  customers; `npm run verify-provider` (in `backend/`) prints a live price
+  sample with provider cost → USD → customer price for the operator.
 
 ## Backend (Node.js)
 
@@ -125,6 +148,8 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | `ICKSMS_BASE_URL` | `https://icksms.com` (default) |
      | `APICC_API_KEY` | Only if `SMS_PROVIDER=apicc` — generate/view the API Token at api.cc → Personal Center → API Settings |
      | `APICC_BASE_URL` | `https://api.cc` (default) |
+     | `PRICE_MARKUP_PERCENT` | Customer markup over live provider cost (default `50`) |
+     | `APICC_CNY_USD_RATE` | Approximate CNY→USD rate for api.cc prices (default `0.14`; keep current) |
      | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
      | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |
      Do **not** set `NEXT_PUBLIC_API_URL` on Vercel: the frontend defaults to

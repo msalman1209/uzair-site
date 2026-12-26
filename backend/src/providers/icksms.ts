@@ -1,5 +1,6 @@
 import { config } from "../config";
-import type { NumberProvider, ProviderSms, RentNumberInput, RentedNumber } from "./types";
+import { COUNTRIES, SERVICES } from "../data/catalog";
+import type { NumberProvider, ProviderServicePrice, ProviderSms, RentNumberInput, RentedNumber } from "./types";
 import { ProviderError, type ProviderErrorKind } from "./types";
 
 /**
@@ -116,9 +117,14 @@ export function countryMatches(rowCountry: string | undefined, isoCode: string):
   if (row === isoCode.toLowerCase()) return true;
   const aliases = COUNTRY_ALIASES[isoCode.toUpperCase()] ?? [];
   if (aliases.includes(row)) return true;
-  // Fuzzy: either side contains the other (covers "USA" vs "United States"
-  // via the alias list, and spellings like "United States of America").
-  return aliases.some((a) => row.includes(a) || a.includes(row));
+  // Fuzzy phrase match for long aliases only (covers "USA" vs "United
+  // States" via the alias list, and spellings like "United States of
+  // America"). Short codes ("us", "ca", "in", ...) must match a whole word:
+  // substring matching would claim "Australia" is US ("a-US-tralia").
+  const words = row.split(/[^a-zà-ÿ]+/).filter(Boolean);
+  return aliases.some((a) =>
+    a.length <= 3 ? words.includes(a) : row.includes(a) || a.includes(row),
+  );
 }
 
 function serviceMatches(row: MarketRow, slug: string, serviceName: string): boolean {
@@ -432,6 +438,46 @@ export class IckSmsProvider implements NumberProvider {
     const rows = await this.fetchMarketRows();
     const countries = [...new Set(rows.map((r) => (r.country || "").trim()).filter(Boolean))];
     return countries.sort((a, b) => a.localeCompare(b));
+  }
+
+  /**
+   * Normalized live prices for services/pricing.ts: for every catalog
+   * service/country present in the market, the cheapest in-stock rental
+   * tier in USDT (the same tier choice rentNumber makes). Rows for
+   * services/countries outside our catalog, unavailable tiers, and
+   * zero-stock tiers are skipped — pricing then marks that combination
+   * unavailable instead of inventing a price.
+   */
+  async listPrices(): Promise<ProviderServicePrice[]> {
+    const rows = await this.fetchMarketRows();
+    const cheapest = new Map<string, ProviderServicePrice>();
+    for (const row of rows) {
+      const country = COUNTRIES.find((c) => countryMatches(row.country, c.code));
+      if (!country) continue;
+      const service = SERVICES.find((s) => serviceMatches(row, toServiceSlug(s.name), s.name));
+      if (!service) continue;
+      for (const tier of row.price_tiers ?? []) {
+        if (tier.is_available === false) continue;
+        if (!Number.isFinite(tier.unit_price) || tier.unit_price <= 0) continue;
+        const stock = tier.stock_available ?? row.stock_available ?? null;
+        if (typeof stock === "number" && stock <= 0) continue;
+        const key = `${toServiceSlug(service.name)}|${country.code}`;
+        const existing = cheapest.get(key);
+        if (!existing || tier.unit_price < existing.providerPrice) {
+          cheapest.set(key, {
+            serviceName: service.name,
+            serviceSlug: toServiceSlug(service.name),
+            countryCode: country.code,
+            providerPrice: tier.unit_price,
+            currency: "USDT",
+            stock,
+          });
+        }
+      }
+    }
+    return [...cheapest.values()].sort(
+      (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryCode.localeCompare(b.countryCode),
+    );
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {

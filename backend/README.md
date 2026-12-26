@@ -89,6 +89,8 @@ npm run dev                        # http://localhost:3000
 | `ICKSMS_BASE_URL` | `https://icksms.com` | icksms API domain |
 | `APICC_API_KEY` | (empty) | api.cc API token — generate/view it at Personal Center → API Settings; never share it |
 | `APICC_BASE_URL` | `https://api.cc` | api.cc API domain |
+| `PRICE_MARKUP_PERCENT` | `50` | Customer markup over live provider cost (provider $1.00 → customer $1.50 at 50) |
+| `APICC_CNY_USD_RATE` | `0.14` | Approximate CNY→USD rate for converting api.cc (yuan-implied) prices; keep current |
 | `SMS_PROVIDER_REAL_SIM` | (empty = `SMS_PROVIDER`) | Provider for the Real Sim server: `simulated` \| `icksms` \| `apicc` |
 | `SMS_PROVIDER_API` | (empty = `SMS_PROVIDER`) | Provider for the API Server: `simulated` \| `icksms` \| `apicc` |
 | `SMS_PROVIDER_AREA_CODE` | (empty = `SMS_PROVIDER`) | Provider for the Area Code server: `simulated` \| `icksms` \| `apicc` |
@@ -143,9 +145,32 @@ A method with no address configured is not offered at all — no demo address is
 ### Catalog
 
 ```
-GET /api/catalog -> { servers, services, categories, countries, priceFormula }
-# price = max(0.10, round2(service.base * server.priceMult * country.mult))
+GET /api/catalog -> { servers, services, categories, countries, pricing, priceFormula }
+# pricing: { currency: "USD", servers: { <serverId>: { available, stale,
+#   updatedAt, prices: { <serviceName>: { <countryCode>: priceUSD | null } } } } }
+# A null price = that service/country is unavailable on that server.
+# Provider cost and markup are never included (operator-only).
 ```
+
+**Live pricing** (`src/services/pricing.ts`, Muhammad's decision 2026-12-26):
+when a server's provider is real and configured, the customer price is the
+provider's live cost converted to USD plus `PRICE_MARKUP_PERCENT` (default
+50), rounded to cents with a $0.10 minimum:
+
+- icksms: `max($0.10, round2(cheapest in-stock tier USDT × 1.50))` (USDT = USD 1:1)
+- api.cc: `max($0.10, round2(cheapest in-stock app CNY × APICC_CNY_USD_RATE × 1.50))`
+
+Provider prices are cached per provider for ~5 minutes with single-flight
+de-duplication (api.cc `app/list` allows 24/60s per token; icksms 20/s), so
+page loads never call a provider directly. The buy flow charges from the
+same cached source, so the charged price is the catalog price. Fallbacks are
+honest, never fake: provider simulated/not configured → the static catalog
+prices (`service.base × server.priceMult × country.mult`); configured but
+price fetch fails → last good cache (stale), or with no cache the server is
+`available: false` and buys on it are blocked (503) rather than sold at a
+guessed price; no in-stock offer for a combination → price `null`, buy
+blocked (409). `npm run verify-provider` prints a live price sample
+(provider cost → USD → customer price) for each configured provider.
 
 ### Numbers (Bearer)
 
@@ -258,8 +283,12 @@ is a separate product and will be added later as its own provider).
 
 ### How a buy flows with a real provider
 
-1. The user buys a number; the retail price is computed server-side from the
-   catalog (unchanged) and the user's balance is checked first.
+1. The user buys a number; the customer price is quoted server-side from
+   the same cached pricing source as the catalog (live provider cost +
+   `PRICE_MARKUP_PERCENT` when the provider is configured; static catalog
+   otherwise — see "Catalog" above) and the user's balance is checked
+   first. If live prices are unavailable with no cache, the buy is blocked
+   before any charge or provider rent.
 2. The backend rents the number from the provider for that server **before**
    charging the user — providers only charge when a number is issued, and our
    user is only charged when we actually have a number for them.
@@ -348,9 +377,11 @@ buy/create 10/60s, app/list 24/60s, order/api 40/60s; the adapter keeps a
 
 **Currency caveat:** price/money are plain numbers and the docs name no
 currency code; the only currency mentioned is yuan in a fee example, so
-amounts are implied CNY. No exchange rate is invented anywhere: balances
-are shown raw (labelled CNY with this caveat) and `provider_price` on an
-api.cc activation is the raw app price, **not** USDT like icksms.
+amounts are implied CNY. Balances are shown raw (labelled CNY with this
+caveat) and `provider_price` on an api.cc activation is the raw app price,
+**not** USDT like icksms. Only the customer-price calculation converts CNY
+to USD, using the operator-maintained `APICC_CNY_USD_RATE` setting
+(default 0.14 — keep it current; there is no live FX lookup).
 
 | What | Endpoint |
 | --- | --- |
@@ -423,7 +454,8 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   `MONGODB_URI` (Atlas connection string), `JWT_SECRET` (long random secret —
   required: without it each cold start invents a new secret and every user is
   logged out), `SMS_PROVIDER`, `ICKSMS_API_KEY`, `ICKSMS_BASE_URL`,
-  `APICC_API_KEY`, `APICC_BASE_URL`,
+  `APICC_API_KEY`, `APICC_BASE_URL`, `PRICE_MARKUP_PERCENT`,
+  `APICC_CNY_USD_RATE`,
   `FRONTEND_URL` + `BACKEND_PUBLIC_URL` (both = the Vercel app URL). See the
   full table + Atlas Network Access note (`0.0.0.0/0`, since serverless IPs
   change) in the root `README.md` → "Deploy on Vercel".

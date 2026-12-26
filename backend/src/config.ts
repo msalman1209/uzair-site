@@ -1,6 +1,21 @@
 import "dotenv/config";
 import crypto from "node:crypto";
 
+function envNumber(
+  name: string,
+  fallback: number,
+  isValid: (value: number) => boolean,
+): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || !isValid(value)) {
+    console.warn(`[backend] WARNING: ${name}="${raw}" is invalid; using ${fallback}.`);
+    return fallback;
+  }
+  return value;
+}
+
 export const config = {
   port: Number(process.env.PORT || 4000),
   jwtSecret:
@@ -29,6 +44,14 @@ export const config = {
   // no documented currency code (yuan implied) — see providers/apicc.ts.
   apiccApiKey: process.env.APICC_API_KEY || "",
   apiccBaseUrl: process.env.APICC_BASE_URL || "https://api.cc",
+  // Live customer pricing. When a real provider is configured, its provider
+  // price is converted to USD and this percentage is added. Muhammad chose
+  // 50% on 2026-12-26; changing the env var + restarting changes pricing.
+  priceMarkupPercent: envNumber("PRICE_MARKUP_PERCENT", 50, (v) => v >= 0 && v <= 1000),
+  // api.cc amounts are yuan-implied (no currency code in its docs). This is
+  // an approximate CNY -> USD rate (USD per 1 CNY) and must be kept current
+  // by the operator; it is deliberately a setting, not a live FX lookup.
+  apiccCnyUsdRate: envNumber("APICC_CNY_USD_RATE", 0.14, (v) => v > 0 && v <= 10),
   // Wallet receiving addresses — YOUR OWN addresses, set in backend/.env
   // (or Vercel env vars). A method with no address configured is not
   // offered for top-ups at all, so no demo address is ever shown.

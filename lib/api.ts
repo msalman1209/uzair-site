@@ -166,8 +166,27 @@ export const submitTopup = (id: string, txRef?: string) =>
   );
 
 // --- Catalog ---
-export const getCatalog = () =>
-  apiFetch<{ servers: unknown[]; services: unknown[]; categories: string[]; countries: unknown[]; priceFormula: string }>("/api/catalog");
+export interface ApiCatalogServerPricing {
+  available: boolean;
+  stale: boolean;
+  updatedAt: string | null;
+  /** Customer prices in USD: prices[serviceName][countryCode]; null = unavailable. */
+  prices: Record<string, Record<string, number | null>>;
+}
+
+export interface ApiCatalog {
+  servers: unknown[];
+  services: unknown[];
+  categories: string[];
+  countries: unknown[];
+  pricing: {
+    currency: string;
+    servers: Record<string, ApiCatalogServerPricing>;
+  };
+  priceFormula: string;
+}
+
+export const getCatalog = () => apiFetch<ApiCatalog>("/api/catalog");
 
 // --- Numbers ---
 export const buyNumber = (body: { service: string; countryCode: string; serverId: string }) =>
@@ -201,6 +220,7 @@ export interface ApiAdminProvider {
 export interface ApiAdminProviders {
   providers: ApiAdminProvider[];
   servers: { server: string; provider: string; configured: boolean; real: boolean }[];
+  pricing?: { markupPercent: number; apiccCnyUsdRate: number };
 }
 
 /** Operator-only provider status. The admin key is sent only to our own

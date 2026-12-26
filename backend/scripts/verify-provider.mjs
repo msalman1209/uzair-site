@@ -8,11 +8,13 @@
 //   2. For each provider that is NOT configured (no key/token), it reports
 //      that with setup steps — no network call is made for it.
 //   3. For each configured provider, it calls the READ-ONLY endpoints
-//      (icksms: balance via GET /api/open/stock, services via
+//      (icksms: balance via GET /api/open/stock, prices via
 //      GET /api/v1/projects/market; api.cc: balance via
-//      GET /api/v1/profile/info, services via GET /api/v1/app/cate +
-//      POST /api/v1/app/list) and prints the results. It NEVER rents/buys a
-//      number, so it cannot spend any provider balance. Endpoints are the
+//      GET /api/v1/profile/info, prices via GET /api/v1/app/cate +
+//      POST /api/v1/app/list) and prints the balance plus a sample of live
+//      provider prices with our customer price (PRICE_MARKUP_PERCENT,
+//      default 50; api.cc CNY converted with APICC_CNY_USD_RATE). It NEVER
+//      rents/buys a number, so it cannot spend any provider balance. Endpoints are the
 //      real ones from the docs pages (https://icksms.com/app/apidoc and
 //      https://api.cc/user/account/apiDocs); they live in
 //      src/providers/icksms.ts and src/providers/apicc.ts ENDPOINTS.
@@ -24,6 +26,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { customerPriceForProviderPrice, providerPriceToUsd } from "../src/services/pricingMath.ts";
 
 const backendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const envPath = path.join(backendDir, ".env");
@@ -51,6 +54,56 @@ const icksmsKeySet = Boolean(env[ICK_KEY_NAME]);
 const apiccBaseUrl = env.APICC_BASE_URL || "https://api.cc";
 const apiccKeySet = Boolean(env.APICC_API_KEY);
 
+function envNumber(name, fallback, isValid) {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && isValid(value) ? value : fallback;
+}
+const markupPercent = envNumber("PRICE_MARKUP_PERCENT", 50, (v) => v >= 0 && v <= 1000);
+const apiccCnyUsdRate = envNumber("APICC_CNY_USD_RATE", 0.14, (v) => v > 0 && v <= 10);
+
+/** Print up to 10 popular-service live prices: provider cost -> USD -> our price. */
+function printPriceSample(providerName, entries) {
+  const popular = ["WhatsApp", "Telegram", "Google", "TikTok", "Instagram", "Facebook", "PayPal", "OpenAI", "Discord", "Snapchat"];
+  const rank = (e) => {
+    const i = popular.indexOf(e.serviceName);
+    return i === -1 ? popular.length : i;
+  };
+  const sorted = [...entries].sort((a, b) =>
+    rank(a) - rank(b) ||
+    (a.countryCode === "US" ? 0 : 1) - (b.countryCode === "US" ? 0 : 1) ||
+    a.serviceName.localeCompare(b.serviceName) ||
+    a.countryCode.localeCompare(b.countryCode),
+  );
+  // One row per popular service first (US preferred), then fill up to 10.
+  const sample = [];
+  const seenServices = new Set();
+  for (const e of sorted) {
+    if (sample.length >= 10) break;
+    if (rank(e) < popular.length && !seenServices.has(e.serviceName)) {
+      sample.push(e);
+      seenServices.add(e.serviceName);
+    }
+  }
+  for (const e of sorted) {
+    if (sample.length >= 10) break;
+    if (!sample.includes(e)) sample.push(e);
+  }
+  if (sample.length === 0) {
+    console.log(`${providerName} prices: no in-stock catalog service/country prices returned`);
+    return;
+  }
+  console.log(`${providerName} live price sample (provider cost -> USD -> customer price at +${markupPercent}%):`);
+  for (const e of sample) {
+    const usd = providerPriceToUsd(e.providerPrice, e.currency, apiccCnyUsdRate);
+    const customer = customerPriceForProviderPrice(e, markupPercent, apiccCnyUsdRate);
+    console.log(
+      `  ${e.serviceName} (${e.countryCode}): ${e.providerPrice} ${e.currency} -> $${usd.toFixed(4)} -> customer $${customer.toFixed(2)}${typeof e.stock === "number" ? ` (stock ${e.stock})` : ""}`,
+    );
+  }
+}
+
 console.log("Provider check (icksms + api.cc, read-only)");
 console.log(`  .env: ${fs.existsSync(envPath) ? envPath : "MISSING — copy .env.example to .env first"}`);
 console.log(`  SMS_PROVIDER: ${smsProvider}`);
@@ -58,6 +111,8 @@ console.log(`  SMS_PROVIDER_REAL_SIM: ${env.SMS_PROVIDER_REAL_SIM || "(default)"
 console.log(`  SMS_PROVIDER_API: ${env.SMS_PROVIDER_API || "(default)"}`);
 console.log(`  SMS_PROVIDER_AREA_CODE: ${env.SMS_PROVIDER_AREA_CODE || "(default)"}`);
 console.log(`  SMS_PROVIDER_GLOBAL: ${env.SMS_PROVIDER_GLOBAL || "(default)"}`);
+console.log(`  PRICE_MARKUP_PERCENT: ${markupPercent}`);
+console.log(`  APICC_CNY_USD_RATE: ${apiccCnyUsdRate}`);
 console.log(`  ${ICK_URL_NAME}: ${icksmsBaseUrl}`);
 console.log(`  ${ICK_KEY_NAME}: ${icksmsKeySet ? "set" : "NOT SET"}`);
 console.log(`  APICC_BASE_URL: ${apiccBaseUrl}`);
@@ -81,10 +136,9 @@ if (!icksmsKeySet) {
   try {
     const balance = await provider.getBalance();
     console.log(`icksms balance: ${balance} USDT`);
-    const services = await provider.listServices();
-    // Market payload shape: { ok, rows: [...] }.
-    const count = Array.isArray(services?.rows) ? services.rows.length : "?";
-    console.log(`icksms services: ${count} market rows returned`);
+    const prices = await provider.listPrices();
+    console.log(`icksms prices: ${prices.length} in-stock catalog service/country prices returned`);
+    printPriceSample("icksms", prices);
     console.log("icksms OK: reachable and answering with this key.");
   } catch (e) {
     failureCount++;
@@ -109,9 +163,9 @@ if (!apiccKeySet) {
     const balance = await provider.getBalance();
     // Plain number; the docs name no currency code (yuan implied).
     console.log(`api.cc balance: ${balance} (plain number, yuan implied — no currency code in the docs)`);
-    const services = await provider.listServices();
-    const count = Array.isArray(services) ? services.length : "?";
-    console.log(`api.cc services: ${count} apps returned across all categories`);
+    const prices = await provider.listPrices();
+    console.log(`api.cc prices: ${prices.length} in-stock catalog service/country prices returned`);
+    printPriceSample("api.cc", prices);
     console.log("api.cc OK: reachable and answering with this token.");
   } catch (e) {
     failureCount++;
