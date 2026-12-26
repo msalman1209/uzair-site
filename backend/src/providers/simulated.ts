@@ -1,6 +1,6 @@
 import { COUNTRIES, randomNumber } from "../data/catalog";
 import { randomCode } from "../utils";
-import type { NumberProvider, ProviderSms, RentNumberInput, RentedNumber } from "./types";
+import type { NumberProvider, ProviderServicePrice, ProviderSms, RentNumberInput, RentedNumber } from "./types";
 
 /**
  * Simulated provider (demo only) — implements the same NumberProvider
@@ -36,6 +36,11 @@ export class SimulatedNumberProvider implements NumberProvider {
 
   async listCountries(): Promise<unknown> {
     return COUNTRIES;
+  }
+
+  async listPrices(): Promise<ProviderServicePrice[]> {
+    // Demo numbers have no provider cost; pricing uses the static catalog.
+    return [];
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {

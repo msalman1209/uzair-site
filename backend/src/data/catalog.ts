@@ -1,6 +1,9 @@
 // Catalog data — server-side mirror of the frontend's lib/data.ts.
-// Keep the two in sync: same servers, services, countries and price formula:
-//   price = max(0.10, round2(service.base * server.priceMult * country.mult))
+// Keep the two in sync: same servers, services and countries. The static
+// price formula below is now only the demo/unconfigured fallback; when a
+// real provider is configured, customer prices are live provider cost
+// converted to USD + PRICE_MARKUP_PERCENT (see services/pricing.ts):
+//   static price = max(0.10, round2(service.base * server.priceMult * country.mult))
 
 export type ServerId = "real-sim" | "api" | "area-code" | "global";
 

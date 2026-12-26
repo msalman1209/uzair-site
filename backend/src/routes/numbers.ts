@@ -3,8 +3,9 @@ import { config } from "../config";
 import { Activation, Referral, User, addTransaction, cleanRow, getUserById, publicActivation, type ActivationRow } from "../db";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { ApiError, badRequest, notFound, randomToken, round2 } from "../utils";
-import { COUNTRIES, SERVICES, priceFor, randomNumber, serverById } from "../data/catalog";
+import { COUNTRIES, SERVICES, randomNumber, serverById } from "../data/catalog";
 import { pollProviderSms, refreshActivation, refreshAndPublic } from "../services/activations";
+import { quoteBuyPrice } from "../services/pricing";
 import { providerForServer } from "../providers/registry";
 import { ProviderError } from "../providers/types";
 import { SimulatedNumberProvider } from "../providers/simulated";
@@ -29,10 +30,16 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
     if (typeof serverId !== "string" || !["real-sim", "api", "area-code", "global"].includes(serverId))
       throw badRequest("Unknown server");
     const server = serverById(serverId);
+    const provider = providerForServer(serverId);
     // Price is always computed server-side — the client's price is ignored.
-    // This is OUR retail price; what the provider charges us (USDT) is
-    // recorded separately on the activation as provider_price.
-    const price = priceFor(svc, server, country);
+    // It comes from the same cached pricing source the catalog endpoint
+    // serves (live provider cost converted to USD + configured markup when
+    // the provider is configured; static demo catalog otherwise), so the
+    // amount charged is the catalog price. If live prices cannot be
+    // fetched and no cache exists, quoteBuyPrice throws and the buy is
+    // blocked before any charge or provider rent. What the provider
+    // charges us is recorded separately as provider_price.
+    const { price } = await quoteBuyPrice({ service: svc, country, server, provider });
     const user = await getUserById(req.user!.id);
     if (!user) throw notFound("Account not found");
     if (round2(user.balance) < price)
@@ -41,7 +48,6 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
     // Rent the number from the provider for this server BEFORE charging our
     // user: icksms only charges when a number is actually issued, and our
     // user must only be charged when we actually have a number for them.
-    const provider = providerForServer(serverId);
     let providerId = "simulated";
     let providerActivationId: string | null = null;
     let providerPrice: number | null = null;

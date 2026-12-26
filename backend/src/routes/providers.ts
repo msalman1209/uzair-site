@@ -102,6 +102,11 @@ router.get("/admin", requireAdminKey, async (_req, res) => {
       },
     ],
     servers: providerStatusPerServer(),
+    // Operator-only pricing settings (never in the public catalog/status).
+    pricing: {
+      markupPercent: config.priceMarkupPercent,
+      apiccCnyUsdRate: config.apiccCnyUsdRate,
+    },
   });
 });
 

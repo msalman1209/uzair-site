@@ -1,6 +1,7 @@
 import { config } from "../config";
+import { SERVICES } from "../data/catalog";
 import { COUNTRY_ALIASES, countryMatches, toServiceSlug } from "./icksms";
-import type { NumberProvider, ProviderSms, RentNumberInput, RentedNumber } from "./types";
+import type { NumberProvider, ProviderServicePrice, ProviderSms, RentNumberInput, RentedNumber } from "./types";
 import { ProviderError, type ProviderErrorKind } from "./types";
 
 /**
@@ -18,12 +19,13 @@ import { ProviderError, type ProviderErrorKind } from "./types";
  *   be checked (plus the `X-Response-Code` header for 429).
  * - CURRENCY CAVEAT: price/money are plain numbers and the docs name no
  *   currency code; the only currency mentioned anywhere is yuan in a fee
- *   example, so balance/prices are IMPLIED CNY. We do NOT invent an
- *   exchange rate: getBalance() returns the raw number, rentNumber()
- *   reports the app price as-is, and the admin endpoint labels the unit
- *   "CNY" with this caveat in its note. Note this differs from icksms,
- *   whose amounts are USDT — `provider_price` on an api.cc activation is
- *   therefore NOT USDT.
+ *   example, so balance/prices are IMPLIED CNY. getBalance() returns the
+ *   raw number and rentNumber() reports the app price as-is; only the
+ *   customer-price calculation in services/pricing.ts converts CNY to USD,
+ *   using the operator-maintained APICC_CNY_USD_RATE setting. The admin
+ *   endpoint labels the unit "CNY" with this caveat in its note. Note this
+ *   differs from icksms, whose amounts are USDT — `provider_price` on an
+ *   api.cc activation is therefore NOT USDT.
  * - There is no balance-only endpoint: balance is `data.money` from
  *   GET /api/v1/profile/info.
  * - Countries are "categories": GET /api/v1/app/cate (e.g. id 2 = US,
@@ -431,6 +433,49 @@ export class ApiCcProvider implements NumberProvider {
       }
     }
     return services;
+  }
+
+  /**
+   * Normalized live prices for services/pricing.ts: for every catalog
+   * service/country, the cheapest in-stock app price (implied CNY — the
+   * pricing service converts it with APICC_CNY_USD_RATE). Only categories
+   * that map to one of our catalog countries are listed, which keeps the
+   * number of app/list calls (rate limit 24/60s per token) bounded; the
+   * pricing cache means this runs at most once per TTL, not per page load.
+   * Zero-stock apps and non-catalog services are skipped.
+   */
+  async listPrices(): Promise<ProviderServicePrice[]> {
+    const categories = await this.fetchCategories();
+    const cheapest = new Map<string, ProviderServicePrice>();
+    for (const category of categories) {
+      const countryCode = isoCodeForCategoryName(category.name);
+      if (!countryCode) continue;
+      const apps = await this.fetchApps(category.id);
+      for (const app of apps) {
+        if (app.num <= 0 || !Number.isFinite(app.price) || app.price <= 0) continue;
+        const service = SERVICES.find(
+          (s) =>
+            toServiceSlug(app.name) === toServiceSlug(s.name) ||
+            app.name.trim().toLowerCase() === s.name.trim().toLowerCase(),
+        );
+        if (!service) continue;
+        const key = `${toServiceSlug(service.name)}|${countryCode}`;
+        const existing = cheapest.get(key);
+        if (!existing || app.price < existing.providerPrice) {
+          cheapest.set(key, {
+            serviceName: service.name,
+            serviceSlug: toServiceSlug(service.name),
+            countryCode,
+            providerPrice: app.price,
+            currency: "CNY",
+            stock: app.num,
+          });
+        }
+      }
+    }
+    return [...cheapest.values()].sort(
+      (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryCode.localeCompare(b.countryCode),
+    );
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {

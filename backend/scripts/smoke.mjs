@@ -130,12 +130,21 @@ await check("top-up approve again -> 400 (no double credit)", async () => {
   expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
   return `HTTP ${r.status}`;
 });
-await check("catalog (4 servers, 52 services, 15 countries)", async () => {
+await check("catalog (4 servers, 52 services, 15 countries, pricing block)", async () => {
   const r = await req("/api/catalog", { token });
   expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
   expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
   expect(r.json?.services?.length === 52, `services=${r.json?.services?.length}`);
   expect(r.json?.countries?.length === 15, `countries=${r.json?.countries?.length}`);
+  // Pricing block: per-server customer prices in USD + availability.
+  // Smoke runs unconfigured/simulated, so static catalog prices apply.
+  expect(r.json?.pricing?.currency === "USD", `pricing currency=${r.json?.pricing?.currency}`);
+  expect(Object.keys(r.json?.pricing?.servers || {}).length === 4, "pricing must cover 4 servers");
+  const globalPricing = r.json?.pricing?.servers?.global;
+  expect(globalPricing?.available === true, "global pricing must be available");
+  expect(globalPricing?.prices?.WhatsApp?.US === 0.25, `global WhatsApp US=${globalPricing?.prices?.WhatsApp?.US}`);
+  const pricingJson = JSON.stringify(r.json?.pricing || {});
+  expect(!pricingJson.includes("providerPrice") && !pricingJson.includes("markup"), "catalog pricing must not expose provider cost/markup");
   return `HTTP ${r.status}`;
 });
 await check("providers status (JWT, no provider balance)", async () => {
@@ -167,6 +176,8 @@ await check("providers admin (simulated + icksms + api.cc, no secrets)", async (
     expect(byId.apicc.connected === false && byId.apicc.balance === null, "unconfigured api.cc must not invent a balance");
   }
   expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
+  expect(typeof r.json?.pricing?.markupPercent === "number", "admin pricing markupPercent missing");
+  expect(typeof r.json?.pricing?.apiccCnyUsdRate === "number", "admin pricing apiccCnyUsdRate missing");
   expect(!r.text.includes(adminKey), "admin response leaked admin key");
   expect(!/api[_-]?key/i.test(r.text), "admin response contains API-key material/field");
   return `HTTP ${r.status}, providers=${Object.keys(byId).join(",")}`;
