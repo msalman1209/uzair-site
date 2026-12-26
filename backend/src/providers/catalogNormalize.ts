@@ -218,27 +218,100 @@ export function isSupportListing(name: string | undefined | null): boolean {
   return Boolean(name && SUPPORT_LISTING.test(name));
 }
 
+/** A name is meaningful only if it carries at least one letter. */
+export function isMeaningfulServiceName(value: string | undefined | null): boolean {
+  return typeof value === "string" && /\p{L}/u.test(value);
+}
+
+function hasLetterOrDigit(value: string): boolean {
+  return /[\p{L}\p{N}]/u.test(value);
+}
+
+/**
+ * Recognizable services first on the buy page. This is ordering vocabulary
+ * only — every provider service still appears (search finds all of them);
+ * unlisted services follow, ordered by stock.
+ */
+export const POPULAR_SERVICE_IDS = [
+  "whatsapp",
+  "telegram",
+  "google",
+  "facebook",
+  "instagram",
+  "tiktok",
+  "paypal",
+  "apple",
+  "amazon",
+  "openai-chatgpt",
+  "discord",
+  "signal",
+  "google-voice",
+  "gmail-google-youtube",
+  "youtube",
+  "twitter",
+  "snapchat",
+  "linkedin",
+  "netflix",
+  "spotify",
+  "microsoft",
+  "claude",
+  "binance",
+  "coinbase",
+  "cash-app",
+  "chime",
+  "temu",
+  "vinted",
+  "alibaba",
+  "bilibili",
+  "xiaohongshu",
+  "didi",
+  "any-sms-full-code",
+] as const;
+
+export function servicePopularityRank(serviceId: string): number {
+  const idx = (POPULAR_SERVICE_IDS as readonly string[]).indexOf(serviceId);
+  return idx === -1 ? POPULAR_SERVICE_IDS.length : idx;
+}
+
+/** Listing-note phrases api.cc appends to app names (not service identity). */
+const SERVICE_NOTE_PHRASES =
+  /无售后|不售后|不来码|谨慎购买|少量购买测试|少量测试|可接语音|可接任何短信|没有限制/g;
+
 function cleanServiceCandidate(raw: string): string {
   let value = stripBracketNotes(raw).trim();
   // Country/card suffixes used by api.cc, e.g. WhatsApp-英国卡, blibli-澳卡.
   value = value
     .replace(/[-–—\s]*(英国卡|美国卡|澳卡|加拿大卡|香港卡|印尼卡|英国|美国|澳洲|澳大利亚|加拿大|香港|印尼|实卡|虚拟卡)$/g, "")
+    .replace(SERVICE_NOTE_PHRASES, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[-–—\s/+:：]+|[-–—\s/+:：]+$/g, "")
     .trim();
   return value;
 }
 
-function displayFromCleaned(cleaned: string): string {
-  // Remove Chinese notes while preserving the Latin service name. If the
-  // provider name is Chinese-only and no alias matched, keep it as-is so
-  // the dynamic catalog remains complete and searchable.
+/**
+ * Latin display form of a cleaned candidate, or null when stripping the
+ * Chinese characters would leave nothing meaningful. The previous version
+ * returned the leftover punctuation itself ("抖音+汽水音乐+…" -> "++++",
+ * shown live on the buy page 2026-12-26): separators must never become a
+ * service name, and a tiny Latin fragment of a mostly-Chinese name ("AI"
+ * out of "抖音AI…") is not the service's identity either — the raw
+ * Chinese name is the honest display in both cases.
+ */
+function displayFromCleaned(cleaned: string): string | null {
+  const chineseCount = (cleaned.match(/[\u3400-\u9fff]/g) ?? []).length;
   const latin = cleaned
     .replace(/[\u3400-\u9fff]+/g, " ")
     .replace(/[|/]+/g, " / ")
     .replace(/[-_]+/g, " ")
+    .replace(/[^\p{L}\p{N}\s/]+/gu, " ")
+    .replace(/\s*\/\s*/g, " / ")
     .replace(/\s+/g, " ")
-    .replace(/^[\s/,-]+|[\s/,-]+$/g, "")
+    .replace(/^[\s/]+|[\s/]+$/g, "")
     .trim();
-  if (!latin) return cleaned.trim();
+  if (!hasLetterOrDigit(latin)) return null;
+  const latinCount = (latin.match(/[a-z0-9]/gi) ?? []).length;
+  if (chineseCount > 0 && latinCount <= chineseCount) return null;
   // Preserve recognizable casing for short acronyms/brands; otherwise use
   // the provider's own casing with separators normalized.
   return latin
@@ -251,13 +324,27 @@ function displayFromCleaned(cleaned: string): string {
     .join(" ");
 }
 
+/**
+ * Display name for one candidate: cleaned Latin form when it stays
+ * meaningful, otherwise the cleaned provider name as-is (Chinese
+ * included — a Chinese name beats "+"). Null when the candidate carries
+ * no letter/digit at all.
+ */
+function resolveDisplayName(candidate: string): string | null {
+  const cleaned = cleanServiceCandidate(candidate);
+  if (!cleaned) return null;
+  const latin = displayFromCleaned(cleaned);
+  if (latin) return latin;
+  return hasLetterOrDigit(cleaned) ? cleaned : null;
+}
+
 export function normalizeService(
   rawName: string | undefined | null,
   rawNameEn?: string | undefined | null,
 ): NormalizedService | null {
-  const candidates = [rawNameEn, rawName]
-    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-    .map((v) => v.trim());
+  const nameEn = typeof rawNameEn === "string" && rawNameEn.trim() ? rawNameEn.trim() : null;
+  const raw = typeof rawName === "string" && rawName.trim() ? rawName.trim() : null;
+  const candidates = [nameEn, raw].filter((v): v is string => v !== null);
   if (candidates.length === 0) return null;
   if (candidates.some((c) => isSupportListing(c))) return null;
 
@@ -270,10 +357,25 @@ export function normalizeService(
     if (alias) return { id: toServiceSlug(alias.name), name: alias.name };
   }
 
-  const preferred = candidates.find((c) => /[a-z]/i.test(c)) ?? candidates[0];
-  const name = displayFromCleaned(cleanServiceCandidate(preferred));
+  // Fallback chain — display name is never empty or punctuation-only:
+  // meaningful name_en, then the cleaned raw name, then name_en as-is.
+  // A listing whose names are pure punctuation has no identity and is
+  // excluded rather than shown as "+" / ":".
+  let name: string | null = null;
+  if (nameEn && isMeaningfulServiceName(nameEn)) name = resolveDisplayName(nameEn);
+  if (!name && raw) name = resolveDisplayName(raw);
+  if (!name && nameEn) name = resolveDisplayName(nameEn);
   if (!name) return null;
-  const id = toServiceSlug(name) || `service-${stableHash(candidates.join("|"))}`;
+
+  // Grouping identity: compact core of the same source the display came
+  // from (meaningful name_en, else raw name), with bracket notes, listing
+  // notes, country suffixes and punctuation removed — so variants of one
+  // service ("快手", "快手（无售后）", "Foo Bar", "FooBar") merge into a
+  // single service instead of one row per listing variant.
+  const identitySource = nameEn && isMeaningfulServiceName(nameEn) ? nameEn : (raw ?? nameEn ?? name);
+  const identity = compact(cleanServiceCandidate(identitySource)) || compact(name);
+  if (!identity) return null;
+  const id = /^[a-z0-9]+$/.test(identity) ? identity : `service-${stableHash(identity)}`;
   return { id, name };
 }
 

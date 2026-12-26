@@ -1,6 +1,7 @@
 import { config } from "../config";
 import { SERVERS, serverById, type Server, type ServerId } from "../servers";
 import { providerForServer, SERVER_IDS } from "../providers/registry";
+import { servicePopularityRank } from "../providers/catalogNormalize";
 import type { NumberProvider, ProviderCatalogOffer } from "../providers/types";
 import { ApiError } from "../utils";
 import {
@@ -301,14 +302,22 @@ export class PricingService {
         minDays: offer.minDays ?? null,
         maxDays: offer.maxDays ?? null,
       }))
+      // Recognizable services first, then stock descending — the buy page
+      // renders in this order, so the first screen is useful instead of
+      // the cheapest obscure listings. Search still finds everything.
       .sort(
         (a, b) =>
+          servicePopularityRank(a.serviceId) - servicePopularityRank(b.serviceId) ||
+          (b.stock ?? -1) - (a.stock ?? -1) ||
           a.serviceName.localeCompare(b.serviceName) ||
           a.countryName.localeCompare(b.countryName) ||
           a.price - b.price,
       );
 
-    const servicesById = new Map<string, { id: string; name: string; countries: string[]; offerCount: number }>();
+    const servicesById = new Map<
+      string,
+      { id: string; name: string; countries: string[]; offerCount: number; totalStock: number }
+    >();
     const countriesByCode = new Map<string, { code: string; name: string; offerCount: number }>();
     for (const offer of offers) {
       const service = servicesById.get(offer.serviceId) ?? {
@@ -316,9 +325,11 @@ export class PricingService {
         name: offer.serviceName,
         countries: [],
         offerCount: 0,
+        totalStock: 0,
       };
       if (!service.countries.includes(offer.countryCode)) service.countries.push(offer.countryCode);
       service.offerCount++;
+      service.totalStock += offer.stock ?? 0;
       servicesById.set(offer.serviceId, service);
 
       const country = countriesByCode.get(offer.countryCode) ?? {
@@ -338,7 +349,12 @@ export class PricingService {
       serviceCount: servicesById.size,
       countryCount: countriesByCode.size,
       offerCount: offers.length,
-      services: [...servicesById.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      services: [...servicesById.values()].sort(
+        (a, b) =>
+          servicePopularityRank(a.id) - servicePopularityRank(b.id) ||
+          b.totalStock - a.totalStock ||
+          a.name.localeCompare(b.name),
+      ),
       countries: [...countriesByCode.values()].sort((a, b) => a.name.localeCompare(b.name)),
       offers,
     };

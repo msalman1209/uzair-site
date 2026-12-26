@@ -8,7 +8,7 @@
 // that the buy quote equals the catalog price shown to the customer.
 import { ApiCcProvider } from "../src/providers/apicc.ts";
 import { IckSmsProvider } from "../src/providers/icksms.ts";
-import { normalizeCountry } from "../src/providers/catalogNormalize.ts";
+import { normalizeCountry, normalizeService } from "../src/providers/catalogNormalize.ts";
 import { SimulatedNumberProvider } from "../src/providers/simulated.ts";
 import { PricingService } from "../src/services/pricing.ts";
 import {
@@ -160,6 +160,71 @@ await test("country normalization: Australia is AU not US; carrier + Chinese ali
   expect(normalizeCountry("印度尼西亚").code === "ID", "印度尼西亚 -> ID");
   expect(normalizeCountry("美国(实卡)").code === "US", "美国(实卡) -> US");
   expect(normalizeCountry("香港").code === "HK", "香港 -> HK");
+});
+
+
+await test("service names: Chinese-only / punctuation name_en never yields punctuation display names", () => {
+  const meaningful = (n) => n && /\p{L}/u.test(n.name) && !/^[^\p{L}\p{N}]+$/u.test(n.name);
+  // Live screenshot regression: stripping Chinese left "++++" / ":".
+  expect(normalizeService("抖音+汽水音乐+抖加+随变+AI抖音（不售后不来码）", "").name === "TikTok", "Douyin combo -> TikTok");
+  const kuaishou = normalizeService("快手+极速版（无售后）", "");
+  expect(meaningful(kuaishou) && kuaishou.name === "快手+极速版", `Chinese-only kept as-is, got ${JSON.stringify(kuaishou)}`);
+  const punctEn = normalizeService("快手极速版", "+");
+  expect(meaningful(punctEn) && punctEn.name === "快手极速版", `punctuation name_en ignored, got ${JSON.stringify(punctEn)}`);
+  expect(kuaishou.id === punctEn.id, "variants differing only by punctuation/notes merge into one service id");
+  expect(normalizeService("某某", "++").name === "某某", "raw Chinese beats punctuation name_en");
+  expect(normalizeService("++", ":") === null, "punctuation-only listing excluded, never displayed");
+  expect(normalizeService("QQ音乐", "").name === "QQ音乐", "tiny Latin fragment does not replace the real name");
+  expect(normalizeService("SomeApp中文", "").name === "SomeApp", "dominant Latin name cleaned");
+  expect(normalizeService("某某应用（无售后）", "Some App").id === normalizeService("某某应用", "SomeApp").id,
+    "name_en spacing variants merge");
+  expect(normalizeService("RCS【google chat】").name === "RCS", "icksms bracket note stripped");
+});
+
+await test("api.cc grouping + ordering: variants merge, cheapest wins, popular first then stock", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const envelope = (data) => new Response(JSON.stringify({ code: 1, msg: "ok", time: 1, data }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+    if (String(url).includes("/api/v1/app/cate")) {
+      return envelope({ list: [{ id: 2, name: "美国(虚拟卡)" }, { id: 5, name: "美国(实卡)" }], total: 2 });
+    }
+    const cateId = JSON.parse(opts.body).cate_id;
+    if (cateId === 2) return envelope({ list: [
+      { id: 1, cate_id: 2, name: "WhatsApp（无售后）", name_en: "WhatsApp", price: 3, num: 5 },
+      { id: 2, cate_id: 2, name: "Telegram飞机（无售后）", name_en: "Telegram", price: 2, num: 5 },
+      { id: 3, cate_id: 2, name: "Google谷歌（无售后）", name_en: "Google", price: 1, num: 1 },
+      { id: 4, cate_id: 2, name: "快手+极速版（无售后）", name_en: "", price: 0.05, num: 999999 },
+      { id: 5, cate_id: 2, name: "快手极速版", name_en: "+", price: 0.04, num: 888888 },
+      { id: 6, cate_id: 2, name: "++", name_en: ":", price: 0.01, num: 9999999 },
+      { id: 7, cate_id: 2, name: "某某应用", name_en: "Unknown App", price: 0.06, num: 500000 },
+    ], total: 7 });
+    return envelope({ list: [
+      { id: 8, cate_id: 5, name: "WhatsApp（无售后）", name_en: "WhatsApp", price: 2.5, num: 3 },
+      { id: 9, cate_id: 5, name: "快手极速版", price: 0.03, num: 777 },
+    ], total: 2 });
+  };
+  try {
+    const apicc = new ApiCcProvider("https://api.cc", "test-token");
+    const pricing = new PricingService({ providerForServer: () => apicc });
+    const catalog = await pricing.buildCatalogResponse();
+    const global = catalog.catalog.servers.global;
+    const us = global.offers.filter((o) => o.countryCode === "US");
+    expect(global.serviceCount === 5, `variants merged + punctuation excluded: serviceCount=${global.serviceCount}`);
+    expect(us.every((o) => /\p{L}/u.test(o.serviceName)), `all names meaningful: ${JSON.stringify(us.map((o) => o.serviceName))}`);
+    expect(us.map((o) => o.serviceId).slice(0, 3).join(",") === "whatsapp,telegram,google",
+      `popular first, got ${us.map((o) => o.serviceId).join(",")}`);
+    expect(us[3].serviceId === "unknownapp" && us[4].serviceName === "快手极速版",
+      `then stock descending, got ${us.map((o) => o.serviceName).join(",")}`);
+    const wa = us.find((o) => o.serviceId === "whatsapp");
+    expect(wa.price === 0.42 && wa.stock === 3, `cheapest WhatsApp variant wins: ${JSON.stringify(wa)}`);
+    const ks = us.find((o) => o.serviceName === "快手极速版");
+    expect(ks.stock === 777, `cheapest Chinese variant wins: ${JSON.stringify(ks)}`);
+    expect(global.services[0].id === "whatsapp", "services list also popular-first");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 // --- Cache / fallback behaviour ---

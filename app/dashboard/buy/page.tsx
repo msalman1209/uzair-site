@@ -63,7 +63,10 @@ export default function Buy() {
   );
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = q
+    // Preserve catalog order (recognizable services first, then stock —
+    // sorted server-side; demo catalog is built in the same order).
+    // Sorting by price here put the cheapest obscure listings first.
+    return q
       ? countryOffers.filter(
           (o) =>
             o.serviceName.toLowerCase().includes(q) ||
@@ -71,15 +74,12 @@ export default function Buy() {
             o.countryName.toLowerCase().includes(q),
         )
       : countryOffers;
-    return [...list].sort((a, b) => a.price - b.price || a.serviceName.localeCompare(b.serviceName));
   }, [countryOffers, query]);
 
   useEffect(() => {
     if (countryOffers.length === 0) return;
     if (!countryOffers.some((o) => o.serviceId === serviceId)) {
-      const preferred =
-        countryOffers.find((o) => o.serviceId === "whatsapp") ??
-        [...countryOffers].sort((a, b) => a.price - b.price)[0];
+      const preferred = countryOffers.find((o) => o.serviceId === "whatsapp") ?? countryOffers[0];
       setServiceId(preferred.serviceId);
     }
   }, [countryOffers, serviceId]);
