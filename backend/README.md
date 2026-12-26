@@ -144,38 +144,58 @@ A method with no address configured is not offered at all — no demo address is
 
 ### Catalog
 
+Fully dynamic (Muhammad's instruction 2026-12-26: "static data remove kero
+or sarea dynamic kero") — there are no static service/country/price lists.
+Per server, services + countries + stock + prices come from that server's
+provider (`listCatalogOffers()`), normalized server-side: icksms carrier
+countries ("USA T-Mobile" -> US, "UK-3UK" -> GB) and Chinese names
+(印度尼西亚 -> ID); api.cc Chinese categories (澳大利亚 -> AU, 印尼 -> ID,
+英国 -> GB, 香港 -> HK, 加拿大 -> CA, 美国(实卡)/(虚拟卡) -> US) and app
+names (`name_en` first, Chinese suffixes/notes stripped; support listings
+excluded). Unknown provider services/countries still flow through under
+their cleaned provider names — aliases are normalization, not an allow-list.
+Only our 4 server product definitions are static (`src/servers.ts`).
+
 ```
-GET /api/catalog -> { servers, services, categories, countries, pricing, priceFormula }
-# pricing: { currency: "USD", servers: { <serverId>: { available, stale,
-#   updatedAt, prices: { <serviceName>: { <countryCode>: priceUSD | null } } } } }
-# A null price = that service/country is unavailable on that server.
-# Provider cost and markup are never included (operator-only).
+GET /api/catalog -> { servers, catalog, priceFormula }
+# catalog: { currency: "USD", servers: { <serverId>: {
+#   available, source: "live"|"simulated"|"unavailable", stale, updatedAt,
+#   serviceCount, countryCount, offerCount,
+#   services: [{ id, name, countries, offerCount }],
+#   countries: [{ code, name, offerCount }],
+#   offers: [{ serviceId, serviceName, countryCode, countryName,
+#              price, stock, validityLabel?, minDays?, maxDays? }] } } }
+# Provider cost, currency, markup and provider item references
+# (icksms item_key / api.cc app_id) are never included (operator-only);
+# buys resolve the exact provider item server-side from
+# serverId + serviceId + countryCode.
 ```
 
 **Live pricing** (`src/services/pricing.ts`, Muhammad's decision 2026-12-26):
-when a server's provider is real and configured, the customer price is the
-provider's live cost converted to USD plus `PRICE_MARKUP_PERCENT` (default
-50), rounded to cents with a $0.10 minimum:
+the customer price is the provider's live cost converted to USD plus
+`PRICE_MARKUP_PERCENT` (default **20**), rounded to cents with a $0.10 minimum:
 
-- icksms: `max($0.10, round2(cheapest in-stock tier USDT × 1.20 at the default 20%))` (USDT = USD 1:1)
-- api.cc: `max($0.10, round2(cheapest in-stock app CNY × APICC_CNY_USD_RATE × 1.20 at the default 20%))`
+- icksms: `max($0.10, round2(cheapest in-stock tier USDT × 1.20))` (USDT = USD 1:1; tier fields are `price`/`available_count`)
+- api.cc: `max($0.10, round2(cheapest in-stock app CNY × APICC_CNY_USD_RATE × 1.20))`
 
-Provider prices are cached per provider for ~5 minutes with single-flight
+Provider catalogs are cached per provider for ~5 minutes with single-flight
 de-duplication (api.cc `app/list` allows 24/60s per token; icksms 20/s), so
-page loads never call a provider directly. The buy flow charges from the
-same cached source, so the charged price is the catalog price. Fallbacks are
-honest, never fake: provider simulated/not configured → the static catalog
-prices (`service.base × server.priceMult × country.mult`); configured but
-price fetch fails → last good cache (stale), or with no cache the server is
-`available: false` and buys on it are blocked (503) rather than sold at a
-guessed price; no in-stock offer for a combination → price `null`, buy
-blocked (409). `npm run verify-provider` prints a live price sample
-(provider cost → USD → customer price) for each configured provider.
+page loads never call a provider directly. The buy flow quotes from the
+same cached offers and rents the exact provider item quoted, so the charged
+price is the catalog price. Fallbacks are honest, never fake: simulated
+provider synthesizes demo offers through the same interface; real provider
+not configured → server unavailable (provider not called, no static
+fallback); configured but fetch fails → last good cache (stale), or with no
+cache the server is `available: false` and buys are blocked (503); no
+in-stock offer for a combination → buy blocked (409).
+`npm run verify-provider` prints a live dynamic-offer sample (provider cost
+-> USD -> customer price) for each configured provider, plus a raw debug
+sample when matching returns zero.
 
 ### Numbers (Bearer)
 
 ```
-POST /api/numbers/buy  { service, countryCode, serverId } -> 201 { activation }
+POST /api/numbers/buy  { serviceId, countryCode, serverId } -> 201 { activation }
                     # price computed server-side; 402 if balance is too low
 GET  /api/numbers      -> { activations } (newest first)
 GET  /api/numbers/:id  -> { activation }

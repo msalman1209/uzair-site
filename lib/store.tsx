@@ -1,6 +1,7 @@
 "use client";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { randomCode, randomKey, randomNumber, type Country, type ServerId } from "./data";
+import { randomCode, randomDemoNumber, randomKey } from "./format";
+import type { ServerId } from "./servers";
 import * as api from "./api";
 
 export interface Activation {
@@ -23,7 +24,7 @@ interface Store {
   balance: number;
   topUp: (amount: number, method: string, txRef?: string) => Promise<void>;
   activations: Activation[];
-  buy: (a: { service: string; country: Country; server: ServerId; serverName: string; price: number; refundable: boolean }) => Promise<Activation | null>;
+  buy: (a: { serviceId: string; service: string; country: { code: string; name: string }; server: ServerId; serverName: string; price: number; refundable: boolean }) => Promise<Activation | null>;
   cancelActivation: (id: string) => Promise<void>;
   simulateSms: (id: string) => Promise<void>;
   transactions: Tx[];
@@ -204,9 +205,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setState(p => ({ ...p, user: { name: email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()), email } }));
     const demoTopUp = (amount: number, method: string) =>
       setState(p => ({ ...p, balance: +(p.balance + amount).toFixed(2), transactions: [{ id: `tx-${Date.now()}`, type: "topup", amount, desc: `Top-up via ${method}`, date: Date.now() }, ...p.transactions] }));
-    const demoBuy = (a: { service: string; country: Country; server: ServerId; serverName: string; price: number; refundable: boolean }): Activation | null => {
+    const demoBuy = (a: { serviceId: string; service: string; country: { code: string; name: string }; server: ServerId; serverName: string; price: number; refundable: boolean }): Activation | null => {
       if (state.balance < a.price) return null;
-      const act: Activation = { id: `act-${Date.now()}`, service: a.service, country: a.country.name, countryCode: a.country.code, server: a.server, serverName: a.serverName, number: randomNumber(a.country), price: a.price, status: "listening", code: null, createdAt: Date.now(), expiresAt: Date.now() + 20 * 60 * 1000, apiLink: `https://nextpva-demo.com/a/${Math.random().toString(36).slice(2, 10)}`, refundable: a.refundable };
+      const act: Activation = { id: `act-${Date.now()}`, service: a.service, country: a.country.name, countryCode: a.country.code, server: a.server, serverName: a.serverName, number: randomDemoNumber(a.country.code), price: a.price, status: "listening", code: null, createdAt: Date.now(), expiresAt: Date.now() + 20 * 60 * 1000, apiLink: `https://nextpva-demo.com/a/${Math.random().toString(36).slice(2, 10)}`, refundable: a.refundable };
       setState(p => ({ ...p, balance: +(p.balance - a.price).toFixed(2), activations: [act, ...p.activations], transactions: [{ id: `tx-${Date.now()}`, type: "purchase", amount: -a.price, desc: `${a.service} number (${a.serverName})`, date: Date.now() }, ...p.transactions] }));
       return act;
     };
@@ -285,7 +286,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         requireBackendOrDemo();
         if (backendMode) {
           try {
-            const res = await api.buyNumber({ service: a.service, countryCode: a.country.code, serverId: a.server });
+            const res = await api.buyNumber({ serviceId: a.serviceId, service: a.service, countryCode: a.country.code, serverId: a.server });
             await refreshRef.current();
             return toActivation(res.activation);
           } catch (e) {

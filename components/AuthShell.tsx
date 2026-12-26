@@ -2,7 +2,7 @@ import Link from "next/link";
 import Logo from "@/components/Logo";
 
 const POINTS = [
-  { t: "1,000+ services", d: "WhatsApp, Telegram, Google, TikTok and more — one search covers them all." },
+  { t: "Live catalog", d: "Current services, countries, stock and prices from the provider — one search covers them all." },
   { t: "Four servers", d: "Real Sim, API Server, Area Code and Global OTP under one wallet." },
   { t: "Codes in seconds", d: "Buy a number and the SMS code lands on your dashboard instantly." },
   { t: "No KYC", d: "Email only. No ID documents, no waiting." },
@@ -40,13 +40,13 @@ export default function AuthShell({ children }: { children: React.ReactNode }) {
         <div className="relative">
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur">
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>WhatsApp · United States</span>
-              <span className="badge-emerald"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live</span>
+              <span>Example number · United States</span>
+              <span className="badge-emerald">Example</span>
             </div>
             <p className="mt-3 font-mono text-lg font-bold tracking-wide text-white">+1 267 791 6580</p>
             <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.2em] text-emerald-400">483 920</p>
           </div>
-          <p className="mt-4 text-xs text-slate-500">Demo preview — SMS codes are simulated in this build.</p>
+          <p className="mt-4 text-xs text-slate-500">Example preview only — live offers are shown in the dashboard catalog.</p>
         </div>
       </div>
       {/* Form side */}

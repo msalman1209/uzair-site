@@ -52,7 +52,20 @@ try {
     // Start the compiled backend against the in-memory DB, then run smoke.mjs.
     const backend = spawn("node", ["dist/index.js"], {
       stdio: "inherit",
-      env: { ...env, PORT: "4000", JWT_SECRET: "smoke-test-secret" },
+      // Force simulated providers + blank real keys so smoke can never call
+      // live providers, even if backend/.env has real keys/mapping.
+      env: {
+        ...env,
+        PORT: "4000",
+        JWT_SECRET: "smoke-test-secret",
+        SMS_PROVIDER: "simulated",
+        SMS_PROVIDER_REAL_SIM: "simulated",
+        SMS_PROVIDER_API: "simulated",
+        SMS_PROVIDER_AREA_CODE: "simulated",
+        SMS_PROVIDER_GLOBAL: "simulated",
+        ICKSMS_API_KEY: "",
+        APICC_API_KEY: "",
+      },
     });
     try {
       const up = await waitForHealth(`${BASE}/api/health`);

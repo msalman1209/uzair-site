@@ -13,17 +13,28 @@ import { ApiError } from "../utils";
  * what the PROVIDER charged us (its cost).
  * What OUR user pays is the customer price computed server-side in
  * services/pricing.ts (live provider cost converted to USD + configured
- * markup when a real provider is configured; static demo catalog otherwise)
- * and stored on the activation as `price`. The two are deliberately separate.
+ * markup; the simulated provider synthesizes demo offers through the same
+ * interface) and stored on the activation as `price`. The two are
+ * deliberately separate.
  */
 
 export interface RentNumberInput {
-  /** Our catalog service name, e.g. "WhatsApp". The provider maps it to its own slug/id. */
+  /** Stable dynamic service id from the catalog, e.g. "whatsapp". */
+  serviceId?: string;
+  /** Display service name, e.g. "WhatsApp" (fallback matching / labels). */
   service: string;
-  /** ISO country code, e.g. "US". */
+  /** ISO/dynamic country code from the catalog, e.g. "US". */
   countryCode: string;
   /** Our server id: "real-sim" | "api" | "area-code" | "global". */
   serverId: string;
+  /**
+   * Exact provider item resolved server-side from the cached catalog offer
+   * (icksms price-tier item_key / api.cc app id). Never sent to customers.
+   * When present, rentNumber must rent this item, not re-choose another.
+   */
+  providerItemRef?: string;
+  /** Provider cost quoted for that exact item, in provider currency. */
+  expectedProviderPrice?: number;
 }
 
 export interface RentedNumber {
@@ -45,25 +56,33 @@ export interface ProviderSms {
 }
 
 /**
- * One normalized live provider price for a catalog service/country.
- * `providerPrice` is our cost in the provider's own currency (USDT for
- * icksms, implied CNY for api.cc) and must never be exposed to customers;
- * services/pricing.ts converts it to USD and adds the configured markup.
- * Only the cheapest in-stock offer for the service/country is returned.
+ * One normalized live provider catalog offer. Services/countries are
+ * provider-derived (see catalogNormalize.ts); only the cheapest in-stock
+ * offer per service/country is returned by each adapter.
+ * `providerPrice` is our cost in the provider's own currency and
+ * `providerItemRef` identifies the exact rent item — both are server-side
+ * only and must never be exposed to customers. services/pricing.ts strips
+ * them from the public catalog response.
  */
-export interface ProviderServicePrice {
-  /** Our canonical catalog service name, e.g. "WhatsApp". */
+export interface ProviderCatalogOffer {
+  serviceId: string;
   serviceName: string;
-  /** Slug for the canonical service name. */
-  serviceSlug: string;
-  /** Our ISO country code, e.g. "US". */
   countryCode: string;
+  countryName: string;
   /** Provider cost in `currency` (not the customer price). */
   providerPrice: number;
-  currency: "USDT" | "CNY";
+  currency: "USDT" | "CNY" | "USD";
   /** Available stock when the provider reports it, otherwise null. */
   stock: number | null;
+  /** Exact provider rent item (server-side only). */
+  providerItemRef?: string;
+  validityLabel?: string | null;
+  minDays?: number | null;
+  maxDays?: number | null;
 }
+
+/** Backwards-compatible alias for older imports/tests. */
+export type ProviderServicePrice = ProviderCatalogOffer;
 
 export type ProviderErrorKind =
   | "auth" // 401 — bad/missing API key
@@ -109,11 +128,12 @@ export interface NumberProvider {
   /** Provider's country list (raw provider payload). */
   listCountries(): Promise<unknown>;
   /**
-   * Normalized cheapest in-stock provider prices for catalog
-   * service/country pairs. Simulated providers return an empty list;
-   * pricing falls back to the static demo catalog for them.
+   * Normalized dynamic catalog offers: provider-derived services,
+   * countries, stock and cheapest in-stock provider cost per pair.
+   * The simulated provider synthesizes demo offers through this same
+   * interface; there is no static catalog/price list.
    */
-  listPrices(): Promise<ProviderServicePrice[]>;
+  listCatalogOffers(): Promise<ProviderCatalogOffer[]>;
   /** Rent a number for a service/country. Throws ProviderError on failure. */
   rentNumber(input: RentNumberInput): Promise<RentedNumber>;
   /** Poll the provider for the SMS code of one of its activations. */

@@ -1,11 +1,11 @@
-# NEXTPVA — Demo Clone (uzair-site)
+# NEXTPVA (uzair-site)
 
-A demo web app inspired by nextpva.com: virtual numbers for instant OTP verification.
+A web app inspired by nextpva.com: virtual numbers for instant OTP verification.
 Original implementation — copy is paraphrased, not copied wholesale from the live site.
 
 ## What it does
 
-- **Landing page (`/`)** — hero, demo phone mockup with a live SMS code, activity feed,
+- **Landing page (`/`)** — hero, example phone mockup, live catalog highlights,
   the 4 servers (Real Sim, API Server, Area Code, Global OTP), 3-step how-it-works, FAQ.
 - **Auth (`/login`, `/register`, `/forgot-password`)** — with the backend running,
   real accounts: bcrypt-hashed passwords, JWT sessions. New accounts start at $0.00 — top up to buy numbers.
@@ -14,10 +14,10 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
   fallback (see "Offline behaviour" below).
 - **Dashboard (`/dashboard`)** — dark sidebar + light content, mobile-collapsible.
   - **Overview** — balance, active numbers, codes received, total spent, recent transactions.
-  - **Buy Number** — 4 server tabs, 48+ services with search + category filter,
-    15 countries, price shown before you confirm. Prices come from the
-    backend catalog API (see "Pricing" below). Buying deducts from the wallet
-    and creates an activation.
+  - **Buy Number** — 4 server tabs; services, countries, stock and prices are
+    fully dynamic from each server's provider via the backend catalog API
+    (search filters the live list; no static service/country/price lists).
+    Buying deducts from the wallet and creates an activation.
   - **My Numbers** — activation cards with countdown, copy number/code/API link,
     simulated SMS code arriving ~7 seconds after purchase (or via
     "Simulate incoming SMS"), cancel & refund where the server rules allow it.
@@ -66,8 +66,10 @@ charges from the same cached source.
 - If a configured provider's prices cannot be fetched, the last good cache
   is served; with no cache, that server shows "Temporarily unavailable" and
   buys are blocked — a guessed/below-cost price is never sold.
-- While no provider key is configured (simulated/demo), the existing static
-  catalog prices apply. Provider cost and the markup are never shown to
+- While no provider key is configured for a real provider, that server is
+  honestly unavailable — there are no static fallback prices. The simulated
+  provider synthesizes demo offers through the same interface (explicit
+  simulated/demo config only). Provider cost and the markup are never shown to
   customers; `npm run verify-provider` (in `backend/`) prints a live price
   sample with provider cost → USD → customer price for the operator.
 

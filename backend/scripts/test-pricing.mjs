@@ -1,12 +1,15 @@
-// Mocked tests for live provider pricing — NO real network calls, NO keys,
-// NO purchases. Run: npm run test:provider (loads TS via `node --import tsx`).
-// Covers markup math, CNY conversion, the $0.10 floor, provider price
-// normalization (cheapest in-stock), the 5-minute single-flight cache,
-// stale-cache / unavailable fallback states, static demo pricing, and that
-// the buy quote equals the catalog price shown to the customer.
-import { COUNTRIES, SERVICES, SERVERS } from "../src/data/catalog.ts";
+// Mocked tests for dynamic provider catalog + live pricing — NO real network
+// calls, NO keys, NO purchases. Run: npm run test:provider (node --import tsx).
+// Covers markup math at 20%, CNY conversion, the $0.10 floor, REAL live
+// payload shapes (icksms price/available_count tiers + carrier countries;
+// api.cc Chinese categories + name_en apps), cheapest in-stock selection,
+// exact provider item refs, 5-minute single-flight cache, stale/unavailable
+// honesty, simulated synthesis, dynamic catalog shape, no cost exposure, and
+// that the buy quote equals the catalog price shown to the customer.
 import { ApiCcProvider } from "../src/providers/apicc.ts";
-import { IckSmsProvider, countryMatches } from "../src/providers/icksms.ts";
+import { IckSmsProvider } from "../src/providers/icksms.ts";
+import { normalizeCountry } from "../src/providers/catalogNormalize.ts";
+import { SimulatedNumberProvider } from "../src/providers/simulated.ts";
 import { PricingService } from "../src/services/pricing.ts";
 import {
   customerPriceForProviderPrice,
@@ -34,32 +37,24 @@ function expect(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-const service = (name) => SERVICES.find((s) => s.name === name);
-const country = (code) => COUNTRIES.find((c) => c.code === code);
-const server = (id) => SERVERS.find((s) => s.id === id);
-
-function mockProvider({ id = "icksms", configured = true, real = true, listPrices }) {
-  return {
-    id,
-    name: id,
-    isReal: real,
-    isConfigured: () => configured,
-    listPrices,
-  };
+function mockProvider({ id = "icksms", configured = true, real = true, listCatalogOffers }) {
+  return { id, name: id, isReal: real, isConfigured: () => configured, listCatalogOffers };
 }
 
-const waEntry = (providerPrice, currency = "USDT", countryCode = "US") => ({
+const waOffer = (providerPrice, currency = "USDT", countryCode = "US") => ({
+  serviceId: "whatsapp",
   serviceName: "WhatsApp",
-  serviceSlug: "whatsapp",
   countryCode,
+  countryName: countryCode === "US" ? "United States" : countryCode,
   providerPrice,
   currency,
   stock: 5,
+  providerItemRef: "secret-item-ref",
 });
 
 // --- Pricing math ---
 
-await test("markup math: 20% default decision ($1.00 -> $1.20, $2.00 -> $2.40)", () => {
+await test("markup math: 20% default ($1.00 -> $1.20, $2.00 -> $2.40, 1.50 USDT -> $1.80)", () => {
   expect(customerPriceFromUsd(1, 20) === 1.2, `got ${customerPriceFromUsd(1, 20)}`);
   expect(customerPriceFromUsd(2, 20) === 2.4, `got ${customerPriceFromUsd(2, 20)}`);
   expect(customerPriceForProviderPrice({ providerPrice: 1.5, currency: "USDT" }, 20, 0.14) === 1.8, "icksms 1.50 USDT -> $1.80");
@@ -67,97 +62,104 @@ await test("markup math: 20% default decision ($1.00 -> $1.20, $2.00 -> $2.40)",
 
 await test("markup math: custom percent", () => {
   expect(customerPriceFromUsd(2, 30) === 2.6, `got ${customerPriceFromUsd(2, 30)}`);
-  expect(customerPriceFromUsd(2, 100) === 4, `got ${customerPriceFromUsd(2, 100)}`);
   expect(customerPriceFromUsd(2, 0) === 2, `got ${customerPriceFromUsd(2, 0)}`);
 });
 
-await test("CNY conversion: 10 CNY x 0.14 = $1.40, +50% = $2.10; USDT is 1:1", () => {
+await test("CNY conversion: 10 CNY x 0.14 = $1.40, +20% = $1.68; USDT/USD 1:1", () => {
   expect(Math.abs(providerPriceToUsd(10, "CNY", 0.14) - 1.4) < 1e-9, `got ${providerPriceToUsd(10, "CNY", 0.14)}`);
-  expect(customerPriceForProviderPrice({ providerPrice: 10, currency: "CNY" }, 50, 0.14) === 2.1, "CNY customer price");
+  expect(customerPriceForProviderPrice({ providerPrice: 10, currency: "CNY" }, 20, 0.14) === 1.68, "CNY customer price");
   expect(providerPriceToUsd(2.5, "USDT", 0.14) === 2.5, "USDT must not be converted");
+  expect(providerPriceToUsd(2.5, "USD", 0.14) === 2.5, "USD must not be converted");
 });
 
 await test("minimum price floor: tiny provider price still costs $0.10", () => {
-  expect(customerPriceFromUsd(0.01, 50) === 0.1, `got ${customerPriceFromUsd(0.01, 50)}`);
-  expect(customerPriceForProviderPrice({ providerPrice: 0.1, currency: "CNY" }, 50, 0.14) === 0.1, "CNY floor");
+  expect(customerPriceFromUsd(0.01, 20) === 0.1, `got ${customerPriceFromUsd(0.01, 20)}`);
+  expect(customerPriceForProviderPrice({ providerPrice: 0.1, currency: "CNY" }, 20, 0.14) === 0.1, "CNY floor");
 });
 
-// --- Provider normalization (mocked fetch) ---
+// --- Real live payload normalization (mocked fetch) ---
 
-await test("icksms listPrices: cheapest in-stock tier per service/country, USDT", async () => {
+await test("icksms real shape: price/available_count tiers + carrier/Chinese countries -> offers > 0", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>
-    new Response(
-      JSON.stringify({
-        ok: true,
-        rows: [
-          {
-            item_key: "wa-usa", name: "WhatsApp", country: "USA", project: "whatsapp",
-            price_tiers: [
-              { item_key: "a", unit_price: 0.3, stock_available: 0, is_available: true },
-              { item_key: "b", unit_price: 0.45, stock_available: 4, is_available: true },
-              { item_key: "c", unit_price: 0.9, stock_available: 6, is_available: true },
-            ],
-          },
-          {
-            item_key: "tg-usa", name: "Telegram", country: "USA", project: "telegram",
-            price_tiers: [{ item_key: "d", unit_price: 0.3, stock_available: 5, is_available: true }],
-          },
-          {
-            item_key: "xx-usa", name: "NotInCatalog", country: "USA", project: "nope",
-            price_tiers: [{ item_key: "e", unit_price: 0.1, stock_available: 5, is_available: true }],
-          },
-        ],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
+    new Response(JSON.stringify({
+      ok: true, total: 4,
+      rows: [
+        { item_key: "chatgpt", name: "OpenAI/ChatGPT", country: "USA T-Mobile", days_label: "2-30 days", available_count: 14336, unit_price: 0.15,
+          price_tiers: [
+            { item_key: "chatgpt-2d", label: "2-10 days", price: 0.15, available_count: 14336, min_days: 2, max_days: 10 },
+            { item_key: "chatgpt-20d", label: "11-20 days", price: 0.2, available_count: 8816, min_days: 11, max_days: 20 },
+          ] },
+        { item_key: "gmail", name: "Gmail/Google/Youtube", country: "UK-3UK", days_label: "2-30 days", available_count: 100, unit_price: 0.3,
+          price_tiers: [{ item_key: "gmail-gb-2d", label: "2-10 days", price: 0.3, available_count: 100, min_days: 2, max_days: 10 }] },
+        { item_key: "temu", name: "Temu", country: "印度尼西亚", days_label: "2-30 days", available_count: 50, unit_price: 0.15,
+          price_tiers: [{ item_key: "temu-id-2d", label: "2-10 days", price: 0.15, available_count: 50, min_days: 2, max_days: 10 }] },
+        { item_key: "brandnew", name: "BrandNewApp", country: "Canada", days_label: "2-30 days", available_count: 9, unit_price: 0.5,
+          price_tiers: [{ item_key: "brandnew-ca-2d", label: "2-10 days", price: 0.5, available_count: 9, min_days: 2, max_days: 10 }] },
+      ],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
   try {
-    const prices = await new IckSmsProvider("https://icksms.com", "test-key").listPrices();
-    const wa = prices.find((p) => p.serviceName === "WhatsApp" && p.countryCode === "US");
-    expect(wa && wa.providerPrice === 0.45 && wa.currency === "USDT" && wa.stock === 4, `WhatsApp=${JSON.stringify(wa)}`);
-    expect(prices.length === 2, `expected 2 catalog prices, got ${prices.length}`);
+    const offers = await new IckSmsProvider("https://icksms.com", "test-key").listCatalogOffers();
+    expect(offers.length === 4, `expected 4 dynamic offers (unknown service kept), got ${offers.length}`);
+    const chatgpt = offers.find((o) => o.serviceId === "openai-chatgpt");
+    expect(chatgpt && chatgpt.countryCode === "US" && chatgpt.providerPrice === 0.15 && chatgpt.providerItemRef === "chatgpt-2d", `chatgpt=${JSON.stringify(chatgpt)}`);
+    expect(offers.some((o) => o.serviceId === "gmail-google-youtube" && o.countryCode === "GB"), "UK-3UK -> GB");
+    expect(offers.some((o) => o.serviceId === "temu" && o.countryCode === "ID"), "印度尼西亚 -> ID");
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-await test("api.cc listPrices: cheapest in-stock app, CNY, unknown categories skipped", async () => {
+await test("api.cc real shape: Chinese categories + name_en/suffixed apps -> offers > 0, support listing excluded", async () => {
   const originalFetch = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async (url) => {
-    calls++;
+  globalThis.fetch = async (url, opts) => {
     const envelope = (data) => new Response(JSON.stringify({ code: 1, msg: "ok", time: 1, data }), {
       status: 200, headers: { "Content-Type": "application/json" },
     });
     if (String(url).includes("/api/v1/app/cate")) {
-      return envelope({ list: [{ id: 2, name: "US" }, { id: 99, name: "Atlantis" }], total: 2 });
+      return envelope({ list: [
+        { id: 8, name: "澳大利亚" }, { id: 7, name: "印尼" }, { id: 6, name: "英国" },
+        { id: 5, name: "美国(实卡)" }, { id: 2, name: "美国(虚拟卡)" },
+      ], total: 5 });
     }
-    return envelope({
-      list: [
-        { id: 101, cate_id: 2, name: "WhatsApp", price: 3.5, num: 10 },
-        { id: 102, cate_id: 2, name: "WhatsApp", price: 2.8, num: 4 },
-        { id: 103, cate_id: 2, name: "WhatsApp", price: 1.9, num: 0 },
-        { id: 104, cate_id: 2, name: "Telegram", price: 1.2, num: 7 },
-      ],
-      total: 4,
-    });
+    const cateId = JSON.parse(opts.body).cate_id;
+    if (cateId === 8) return envelope({ list: [
+      { id: 2119, cate_id: 8, name: "WhatsApp（无售后 可接语音 验证码）", name_en: "WhatsApp", price: 11, num: 26 },
+      { id: 2494, cate_id: 8, name: "澳卡价格问题可联系客服", price: 9999, num: 1823 },
+    ], total: 2 });
+    if (cateId === 7) return envelope({ list: [
+      { id: 1074, cate_id: 7, name: "WhatsApp（无售后）", price: 0.03, num: 12899 },
+    ], total: 1 });
+    if (cateId === 6) return envelope({ list: [
+      { id: 751, cate_id: 6, name: "WhatsApp-英国卡（无售后）", price: 0.8, num: 45215 },
+      { id: 754, cate_id: 6, name: "PayPal-英国卡", price: 0.4, num: 563 },
+    ], total: 2 });
+    return envelope({ list: [
+      { id: 101, cate_id: cateId, name: "WhatsApp（无售后）", name_en: "WhatsApp", price: cateId === 5 ? 3.5 : 2.8, num: 4 },
+    ], total: 1 });
   };
   try {
-    const prices = await new ApiCcProvider("https://api.cc", "test-token").listPrices();
-    const wa = prices.find((p) => p.serviceName === "WhatsApp" && p.countryCode === "US");
-    expect(wa && wa.providerPrice === 2.8 && wa.currency === "CNY" && wa.stock === 4, `WhatsApp=${JSON.stringify(wa)}`);
-    expect(calls === 2, `expected cate + 1 app/list call (unknown category skipped), got ${calls}`);
+    const offers = await new ApiCcProvider("https://api.cc", "test-token").listCatalogOffers();
+    expect(offers.length > 0, "offers must not be empty");
+    expect(offers.some((o) => o.serviceId === "whatsapp" && o.countryCode === "AU" && o.providerPrice === 11), "澳大利亚 -> AU");
+    expect(offers.some((o) => o.serviceId === "whatsapp" && o.countryCode === "ID" && o.providerPrice === 0.03), "印尼 -> ID");
+    expect(offers.some((o) => o.serviceId === "whatsapp" && o.countryCode === "GB" && o.providerPrice === 0.8), "英国 -> GB");
+    const waUs = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
+    expect(waUs && waUs.providerPrice === 2.8 && waUs.providerItemRef === "101", `cheapest US category wins: ${JSON.stringify(waUs)}`);
+    expect(!offers.some((o) => o.providerPrice === 9999), "support listing excluded");
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-await test("country matching: Australia is AU, not US (short-alias substring guard)", () => {
-  expect(countryMatches("Australia", "AU") === true, "Australia must match AU");
-  expect(countryMatches("Australia", "US") === false, "Australia must not match US");
-  expect(countryMatches("USA", "US") === true, "USA must match US");
-  expect(countryMatches("United States of America", "US") === true, "long US spelling");
-  expect(countryMatches("United Kingdom", "GB") === true, "UK spelling");
+await test("country normalization: Australia is AU not US; carrier + Chinese aliases", () => {
+  expect(normalizeCountry("Australia").code === "AU", "Australia -> AU");
+  expect(normalizeCountry("USA T-Mobile").code === "US", "USA T-Mobile -> US");
+  expect(normalizeCountry("USA Verizon").code === "US", "USA Verizon -> US");
+  expect(normalizeCountry("UK-3UK").code === "GB", "UK-3UK -> GB");
+  expect(normalizeCountry("印度尼西亚").code === "ID", "印度尼西亚 -> ID");
+  expect(normalizeCountry("美国(实卡)").code === "US", "美国(实卡) -> US");
+  expect(normalizeCountry("香港").code === "HK", "香港 -> HK");
 });
 
 // --- Cache / fallback behaviour ---
@@ -166,10 +168,10 @@ await test("cache: concurrent requests single-flight, fresh cache reused, TTL ex
   let now = 1_000_000;
   let fetches = 0;
   const provider = mockProvider({
-    listPrices: async () => {
+    listCatalogOffers: async () => {
       fetches++;
       await new Promise((r) => setTimeout(r, 20));
-      return [waEntry(2)];
+      return [waOffer(2)];
     },
   });
   const pricing = new PricingService({ now: () => now, providerForServer: () => provider });
@@ -180,118 +182,120 @@ await test("cache: concurrent requests single-flight, fresh cache reused, TTL ex
   ]);
   expect(fetches === 1, `single-flight expected 1 fetch, got ${fetches}`);
   expect(a.source === "live" && b.available && c.available, "all live");
-  now += 4 * 60 * 1000; // within 5-minute TTL
+  now += 4 * 60 * 1000;
   await pricing.getServerPricing("real-sim");
   expect(fetches === 1, `fresh cache expected still 1 fetch, got ${fetches}`);
-  now += 2 * 60 * 1000; // past TTL
+  now += 2 * 60 * 1000;
   await pricing.getServerPricing("real-sim");
   expect(fetches === 2, `TTL expiry expected 2 fetches, got ${fetches}`);
 });
 
-await test("same provider serving two servers shares one price fetch", async () => {
+await test("same provider serving two servers shares one catalog fetch", async () => {
   let fetches = 0;
-  const icksms = mockProvider({ listPrices: async () => { fetches++; return [waEntry(2)]; } });
-  const simulated = mockProvider({ id: "simulated", real: false, listPrices: async () => [] });
+  const icksms = mockProvider({ listCatalogOffers: async () => { fetches++; return [waOffer(2)]; } });
+  const simulated = new SimulatedNumberProvider();
   const pricing = new PricingService({
     providerForServer: (id) => (id === "real-sim" || id === "area-code" ? icksms : simulated),
   });
   const all = await pricing.getAllServerPricing();
   expect(fetches === 1, `expected 1 shared fetch, got ${fetches}`);
   expect(all.find((p) => p.serverId === "real-sim").source === "live", "real-sim live");
-  expect(all.find((p) => p.serverId === "global").source === "static", "global static");
+  expect(all.find((p) => p.serverId === "global").source === "simulated", "global simulated");
 });
 
 await test("stale cache served when refresh fails after TTL", async () => {
   let now = 1_000_000;
   let fail = false;
   const provider = mockProvider({
-    listPrices: async () => {
+    listCatalogOffers: async () => {
       if (fail) throw new Error("provider down");
-      return [waEntry(2)];
+      return [waOffer(2)];
     },
   });
   const pricing = new PricingService({ now: () => now, providerForServer: () => provider });
   const first = await pricing.getServerPricing("real-sim");
-  expect(first.prices.get("WhatsApp|US").customerPrice === 2.4, "first price $2.40 at default 20% markup");
+  expect(first.offers.get("whatsapp|US").customerPrice === 2.4, "first price $2.40 at 20% markup");
   now += 6 * 60 * 1000;
   fail = true;
   const second = await pricing.getServerPricing("real-sim");
   expect(second.available && second.stale && second.source === "live", "stale cache must be served");
-  expect(second.prices.get("WhatsApp|US").customerPrice === 2.4, "stale price unchanged");
+  expect(second.offers.get("whatsapp|US").customerPrice === 2.4, "stale price unchanged");
 });
 
-await test("configured provider failing with no cache: unavailable + buy blocked (503), cooldown stops refetch", async () => {
+await test("configured provider failing with no cache: unavailable + buy blocked 503, cooldown stops refetch", async () => {
   let now = 1_000_000;
   let fetches = 0;
   const provider = mockProvider({
-    listPrices: async () => { fetches++; throw new Error("provider down"); },
+    listCatalogOffers: async () => { fetches++; throw new Error("provider down"); },
   });
   const pricing = new PricingService({ now: () => now, providerForServer: () => provider });
   const state = await pricing.getServerPricing("real-sim");
-  expect(state.source === "unavailable" && state.available === false && state.prices.size === 0, "must be unavailable, no fake prices");
+  expect(state.source === "unavailable" && state.available === false && state.offers.size === 0, "must be unavailable, no fake offers");
   let threw = null;
   try {
-    await pricing.quoteBuyPrice({ service: service("WhatsApp"), country: country("US"), server: server("real-sim") });
+    await pricing.quoteBuyPrice({ serverId: "real-sim", serviceId: "whatsapp", countryCode: "US" });
   } catch (e) { threw = e; }
   expect(threw && threw.status === 503, `buy must be blocked with 503, got ${threw?.status}`);
   expect(fetches === 1, `cooldown must prevent refetch, got ${fetches} fetches`);
-  now += 61 * 1000; // past failure cooldown
+  now += 61 * 1000;
   await pricing.getServerPricing("real-sim");
   expect(fetches === 2, `after cooldown it may retry, got ${fetches} fetches`);
 });
 
-await test("unconfigured real provider: static catalog prices, provider never called", async () => {
+await test("unconfigured real provider: honestly unavailable, provider never called, no static fallback", async () => {
   let fetches = 0;
-  const provider = mockProvider({ configured: false, listPrices: async () => { fetches++; return [waEntry(2)]; } });
+  const provider = mockProvider({ configured: false, listCatalogOffers: async () => { fetches++; return [waOffer(2)]; } });
   const pricing = new PricingService({ providerForServer: () => provider });
   const state = await pricing.getServerPricing("real-sim");
-  expect(state.source === "static" && state.available, "static state");
-  // WhatsApp base $0.25 x Real Sim 2.4 x US 1.0 = $0.60 (existing static list)
-  expect(state.prices.get("WhatsApp|US").customerPrice === 0.6, `got ${state.prices.get("WhatsApp|US").customerPrice}`);
+  expect(state.source === "unavailable" && state.available === false && state.offers.size === 0, "unavailable, no static prices");
   expect(fetches === 0, "unconfigured provider must not be called");
 });
 
-await test("simulated provider: static catalog prices", async () => {
-  const provider = mockProvider({ id: "simulated", real: false, listPrices: async () => [] });
-  const pricing = new PricingService({ providerForServer: () => provider });
-  const quote = await pricing.quoteBuyPrice({ service: service("WhatsApp"), country: country("US"), server: server("global") });
-  expect(quote.price === 0.25 && quote.source === "static", `got ${JSON.stringify(quote)}`);
+await test("simulated provider: synthesized demo offers through same interface", async () => {
+  const pricing = new PricingService({ providerForServer: () => new SimulatedNumberProvider() });
+  const quote = await pricing.quoteBuyPrice({ serverId: "global", serviceId: "whatsapp", countryCode: "US" });
+  expect(quote.source === "simulated" && quote.price > 0, `got ${JSON.stringify(quote)}`);
+  expect(quote.offer.serviceName === "WhatsApp" && quote.offer.countryName === "United States", "demo offer identity");
 });
 
 // --- Catalog response + buy quote consistency ---
 
-await test("catalog price equals buy quote; missing combo is null; no cost/markup exposed", async () => {
-  const provider = mockProvider({ listPrices: async () => [waEntry(2)] });
+await test("dynamic catalog shape; price equals buy quote; exact item ref internal; no cost exposure", async () => {
+  const provider = mockProvider({ listCatalogOffers: async () => [waOffer(2)] });
   const pricing = new PricingService({
-    markupPercent: 50,
-    providerForServer: (id) => (id === "real-sim" ? provider : mockProvider({ id: "simulated", real: false, listPrices: async () => [] })),
+    markupPercent: 20,
+    providerForServer: (id) => (id === "real-sim" ? provider : new SimulatedNumberProvider()),
   });
   const catalog = await pricing.buildCatalogResponse();
-  const shown = catalog.pricing.servers["real-sim"].prices["WhatsApp"]["US"];
-  expect(shown === 3, `catalog WhatsApp US Real Sim expected $3.00, got ${shown}`);
-  expect(catalog.pricing.servers["real-sim"].prices["Telegram"]["US"] === null, "missing combo must be null");
-  expect(catalog.pricing.currency === "USD", "currency USD");
-  const quote = await pricing.quoteBuyPrice({ service: service("WhatsApp"), country: country("US"), server: server("real-sim") });
-  expect(quote.price === shown, `buy quote ${quote.price} must equal catalog price ${shown}`);
-  const json = JSON.stringify(catalog.pricing);
-  expect(!json.includes("providerPrice") && !json.includes("markup") && !json.includes("icksms"), "pricing block must not expose cost/markup/provider");
+  expect(Array.isArray(catalog.servers) && catalog.servers.length === 4, "four server products");
+  const serverCatalog = catalog.catalog.servers["real-sim"];
+  expect(serverCatalog.available && serverCatalog.source === "live", "real-sim live");
+  expect(serverCatalog.serviceCount === 1 && serverCatalog.countryCount === 1 && serverCatalog.offerCount === 1, "dynamic counts");
+  const shown = serverCatalog.offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
+  expect(shown && shown.price === 2.4 && shown.stock === 5, `shown=${JSON.stringify(shown)}`);
+  const quote = await pricing.quoteBuyPrice({ serverId: "real-sim", serviceId: "whatsapp", countryCode: "US" });
+  expect(quote.price === shown.price, `buy quote ${quote.price} must equal catalog price ${shown.price}`);
+  expect(quote.offer.providerItemRef === "secret-item-ref", "quote carries exact internal item ref");
+  const json = JSON.stringify(catalog);
+  expect(!json.includes("providerPrice") && !json.includes("providerItemRef") && !json.includes("secret-item-ref"), "catalog must not expose cost/item ref");
+  expect(!json.includes("markup") && !json.includes("USDT") && !json.includes("icksms"), "catalog must not expose markup/currency/provider");
 });
 
 await test("live provider with no offer for combo: buy blocked with 409 no-stock", async () => {
-  const provider = mockProvider({ listPrices: async () => [waEntry(2)] });
+  const provider = mockProvider({ listCatalogOffers: async () => [waOffer(2)] });
   const pricing = new PricingService({ providerForServer: () => provider });
   let threw = null;
   try {
-    await pricing.quoteBuyPrice({ service: service("Telegram"), country: country("US"), server: server("real-sim") });
+    await pricing.quoteBuyPrice({ serverId: "real-sim", serviceId: "telegram", countryCode: "US" });
   } catch (e) { threw = e; }
   expect(threw && threw.status === 409, `expected 409, got ${threw?.status}`);
 });
 
-await test("api.cc live pricing: CNY converted then markup (10 CNY -> $2.10 at 50%/0.14)", async () => {
-  const provider = mockProvider({ id: "apicc", listPrices: async () => [waEntry(10, "CNY")] });
-  const pricing = new PricingService({ markupPercent: 50, apiccCnyUsdRate: 0.14, providerForServer: () => provider });
-  const quote = await pricing.quoteBuyPrice({ service: service("WhatsApp"), country: country("US"), server: server("global") });
-  expect(quote.price === 2.1 && quote.source === "live", `got ${JSON.stringify(quote)}`);
+await test("api.cc live pricing: CNY converted then 20% markup (10 CNY -> $1.68 at 0.14)", async () => {
+  const provider = mockProvider({ id: "apicc", listCatalogOffers: async () => [waOffer(10, "CNY")] });
+  const pricing = new PricingService({ markupPercent: 20, apiccCnyUsdRate: 0.14, providerForServer: () => provider });
+  const quote = await pricing.quoteBuyPrice({ serverId: "global", serviceId: "whatsapp", countryCode: "US" });
+  expect(quote.price === 1.68 && quote.source === "live", `got ${JSON.stringify(quote)}`);
 });
 
 console.log(`\nPricing tests: ${passed} passed, ${failed} failed.`);

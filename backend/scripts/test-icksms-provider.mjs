@@ -52,50 +52,56 @@ function parseUrl(call) {
   return new URL(call.url);
 }
 
-/** Market payload: WhatsApp USA with two tiers (cheapest available wins). */
+/** Market payload in the REAL live shape (verify-provider, 2026-12-26):
+ * tier price/available_count/min_days/max_days/label, carrier countries. */
 function marketPayload() {
   return {
     ok: true,
+    total: 6,
     rows: [
       {
-        item_key: "wa-usa",
-        name: "WhatsApp",
-        description: "WhatsApp OTP",
-        unit_price: 0.5,
-        stock_available: 10,
-        currency: "USDT",
-        country: "USA",
-        project: "whatsapp",
+        item_key: "wa-usa", name: "WhatsApp", description: "WhatsApp OTP",
+        country: "USA T-Mobile", days_label: "2-30 days", available_count: 10, unit_price: 0.45,
         price_tiers: [
-          { item_key: "wa-usa-2d", name: "2 days", days: 2, unit_price: 0.45, stock_available: 4, is_available: true },
-          { item_key: "wa-usa-7d", name: "7 days", days: 7, unit_price: 0.9, stock_available: 6, is_available: true },
-          { item_key: "wa-usa-30d", name: "30 days", days: 30, unit_price: 2.0, stock_available: 0, is_available: false },
+          { item_key: "wa-usa-2d", label: "2-10 days", price: 0.45, available_count: 4, min_days: 2, max_days: 10 },
+          { item_key: "wa-usa-7d", label: "11-20 days", price: 0.9, available_count: 6, min_days: 11, max_days: 20 },
+          { item_key: "wa-usa-30d", label: "21-30 days", price: 0.2, available_count: 0, min_days: 21, max_days: 30 },
         ],
       },
       {
-        item_key: "tg-usa",
-        name: "Telegram",
-        description: "Telegram OTP",
-        unit_price: 0.3,
-        stock_available: 5,
-        currency: "USDT",
-        country: "USA",
-        project: "telegram",
+        item_key: "tg-usa", name: "Telegram", description: "Telegram OTP",
+        country: "USA Verizon", days_label: "2-30 days", available_count: 5, unit_price: 0.3,
         price_tiers: [
-          { item_key: "tg-usa-2d", name: "2 days", days: 2, unit_price: 0.3, stock_available: 5, is_available: true },
+          { item_key: "tg-usa-2d", label: "2-10 days", price: 0.3, available_count: 5, min_days: 2, max_days: 10 },
         ],
       },
       {
-        item_key: "wa-gb",
-        name: "WhatsApp",
-        description: "WhatsApp OTP",
-        unit_price: 0.6,
-        stock_available: 3,
-        currency: "USDT",
-        country: "United Kingdom",
-        project: "whatsapp",
+        item_key: "wa-gb", name: "WhatsApp", description: "WhatsApp OTP",
+        country: "UK-3UK", days_label: "2-30 days", available_count: 3, unit_price: 0.6,
         price_tiers: [
-          { item_key: "wa-gb-2d", name: "2 days", days: 2, unit_price: 0.6, stock_available: 3, is_available: true },
+          { item_key: "wa-gb-2d", label: "2-10 days", price: 0.6, available_count: 3, min_days: 2, max_days: 10 },
+        ],
+      },
+      {
+        item_key: "chatgpt-usa", name: "OpenAI/ChatGPT", description: "ChatGPT OTP",
+        country: "USA T-Mobile", days_label: "2-30 days", available_count: 14336, unit_price: 0.15,
+        price_tiers: [
+          { item_key: "chatgpt-usa-2d", label: "2-10 days", price: 0.15, available_count: 14336, min_days: 2, max_days: 10 },
+          { item_key: "chatgpt-usa-20d", label: "11-20 days", price: 0.2, available_count: 8816, min_days: 11, max_days: 20 },
+        ],
+      },
+      {
+        item_key: "gmail-usa", name: "Gmail/Google/Youtube", description: "Google OTP",
+        country: "USA T-Mobile", days_label: "2-30 days", available_count: 100, unit_price: 0.38,
+        price_tiers: [
+          { item_key: "gmail-usa-2d", label: "2-10 days", price: 0.38, available_count: 100, min_days: 2, max_days: 10 },
+        ],
+      },
+      {
+        item_key: "temu-id", name: "Temu", description: "Temu OTP",
+        country: "印度尼西亚", days_label: "2-30 days", available_count: 50, unit_price: 0.15,
+        price_tiers: [
+          { item_key: "temu-id-2d", label: "2-10 days", price: 0.15, available_count: 50, min_days: 2, max_days: 10 },
         ],
       },
     ],
@@ -247,7 +253,7 @@ await test("rentNumber with no available tier -> no_stock", async () => {
   const payload = marketPayload();
   payload.rows = payload.rows.map((r) => ({
     ...r,
-    price_tiers: r.price_tiers.map((t) => ({ ...t, is_available: false, stock_available: 0 })),
+    price_tiers: r.price_tiers.map((t) => ({ ...t, available_count: 0 })),
   }));
   fetchHandler = async () => jsonResponse(payload);
   try {
@@ -311,8 +317,10 @@ await test("getNumber with unknown order -> not_found", async () => {
 await test("listCountries derives distinct countries from market", async () => {
   fetchHandler = async () => jsonResponse(marketPayload());
   const countries = await provider().listCountries();
-  expect(Array.isArray(countries) && countries.length === 2, `countries=${JSON.stringify(countries)}`);
-  expect(countries.includes("USA") && countries.includes("United Kingdom"), `countries=${JSON.stringify(countries)}`);
+  expect(Array.isArray(countries) && countries.length === 3, `countries=${JSON.stringify(countries)}`);
+  expect(countries.some((c) => c.code === "US" && c.name === "United States"), `countries=${JSON.stringify(countries)}`);
+  expect(countries.some((c) => c.code === "GB" && c.name === "United Kingdom"), `countries=${JSON.stringify(countries)}`);
+  expect(countries.some((c) => c.code === "ID" && c.name === "Indonesia"), `countries=${JSON.stringify(countries)}`);
 });
 
 // 15. cancelActivation: no endpoint — throws not_supported WITHOUT any fetch call
@@ -397,19 +405,51 @@ await test("debugPriceSample shows raw market shape without leaking the key", as
           item_key: "wa-us",
           name: "WhatsApp",
           project: "whatsapp",
-          country: "美国",
+          country: "USA T-Mobile",
+          days_label: "2-10 days",
+          available_count: 10,
           unit_price: 1.5,
-          stock_available: 10,
-          price_tiers: [{ item_key: "wa-us-2d", unit_price: 1.5, stock_available: 10, days: 2, is_available: true }],
+          price_tiers: [{ item_key: "wa-us-2d", label: "2-10 days", price: 1.5, available_count: 10, min_days: 2, max_days: 10 }],
         },
       ],
     });
   const sample = await provider().debugPriceSample();
   expect(sample.includes("market payload top-level keys: ok, rows"), sample);
   expect(sample.includes("1 raw in payload.rows, 1 survive parseMarketRows()"), sample);
-  expect(sample.includes("country=美国"), sample);
+  expect(sample.includes("country=USA T-Mobile"), sample);
   expect(sample.includes("name=WhatsApp"), sample);
+  expect(sample.includes("normalized dynamic offers: 1"), sample);
+  expect(sample.includes("offer WhatsApp (US) price=1.5 USDT stock=10"), sample);
   expect(!sample.includes(FAKE_KEY), "debug sample must never contain the API key");
+});
+
+await test("listCatalogOffers: real live shape yields dynamic offers > 0", async () => {
+  fetchHandler = async () => jsonResponse(marketPayload());
+  const offers = await provider().listCatalogOffers();
+  expect(offers.length === 6, `offers=${JSON.stringify(offers)}`);
+  const wa = offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
+  expect(wa && wa.providerPrice === 0.45 && wa.stock === 4 && wa.providerItemRef === "wa-usa-2d", `wa=${JSON.stringify(wa)}`);
+  const chatgpt = offers.find((o) => o.serviceId === "openai-chatgpt" && o.countryCode === "US");
+  expect(chatgpt && chatgpt.serviceName === "OpenAI / ChatGPT" && chatgpt.providerPrice === 0.15, `chatgpt=${JSON.stringify(chatgpt)}`);
+  const gmail = offers.find((o) => o.serviceId === "gmail-google-youtube");
+  expect(gmail && gmail.countryCode === "US", `gmail=${JSON.stringify(gmail)}`);
+  const temu = offers.find((o) => o.serviceId === "temu");
+  expect(temu && temu.countryCode === "ID" && temu.countryName === "Indonesia", `temu=${JSON.stringify(temu)}`);
+});
+
+await test("rentNumber with exact providerItemRef buys that tier without market fetch", async () => {
+  let sentBody = null;
+  fetchHandler = async (url, opts) => {
+    sentBody = JSON.parse(opts.body);
+    return jsonResponse(buyPayload({ charged_amount_usdt: 0.9, unit_price: 0.9, total_cost: 0.9 }));
+  };
+  const r = await provider().rentNumber({
+    serviceId: "whatsapp", service: "WhatsApp", countryCode: "US", serverId: "real-sim",
+    providerItemRef: "wa-usa-7d", expectedProviderPrice: 0.9,
+  });
+  expect(fetchCalls.length === 1 && parseUrl(fetchCalls[0]).pathname === "/api/open/buy", `calls=${fetchCalls.map((c) => c.url)}`);
+  expect(sentBody.item_key === "wa-usa-7d", `item_key=${sentBody.item_key}`);
+  expect(r.price === 0.9, `price=${r.price}`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed.`);

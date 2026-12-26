@@ -3,7 +3,7 @@ import { config } from "../config";
 import { Activation, Referral, User, addTransaction, cleanRow, getUserById, publicActivation, type ActivationRow } from "../db";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { ApiError, badRequest, notFound, randomToken, round2 } from "../utils";
-import { COUNTRIES, SERVICES, randomNumber, serverById } from "../data/catalog";
+import { isServerId, serverById } from "../servers";
 import { pollProviderSms, refreshActivation, refreshAndPublic } from "../services/activations";
 import { quoteBuyPrice } from "../services/pricing";
 import { providerForServer } from "../providers/registry";
@@ -22,63 +22,62 @@ async function ownActivation(req: AuthedRequest, id: string): Promise<Activation
 
 router.post("/buy", async (req: AuthedRequest, res, next) => {
   try {
-    const { service, countryCode, serverId } = req.body || {};
-    const svc = SERVICES.find((s) => s.name === service);
-    if (!svc) throw badRequest("Unknown service");
-    const country = COUNTRIES.find((c) => c.code === countryCode);
-    if (!country) throw badRequest("Unknown country");
-    if (typeof serverId !== "string" || !["real-sim", "api", "area-code", "global"].includes(serverId))
-      throw badRequest("Unknown server");
+    const { serviceId, service, countryCode, serverId } = req.body || {};
+    if (!isServerId(serverId)) throw badRequest("Unknown server");
+    const requestedServiceId =
+      typeof serviceId === "string" && serviceId.trim()
+        ? serviceId.trim()
+        : typeof service === "string" && service.trim()
+          ? service.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+          : "";
+    if (!requestedServiceId) throw badRequest("Unknown service");
+    if (typeof countryCode !== "string" || !countryCode.trim()) throw badRequest("Unknown country");
     const server = serverById(serverId);
     const provider = providerForServer(serverId);
-    // Price is always computed server-side — the client's price is ignored.
-    // It comes from the same cached pricing source the catalog endpoint
-    // serves (live provider cost converted to USD + configured markup when
-    // the provider is configured; static demo catalog otherwise), so the
-    // amount charged is the catalog price. If live prices cannot be
-    // fetched and no cache exists, quoteBuyPrice throws and the buy is
-    // blocked before any charge or provider rent. What the provider
-    // charges us is recorded separately as provider_price.
-    const { price } = await quoteBuyPrice({ service: svc, country, server, provider });
+
+    // Dynamic catalog quote: service/country/price/stock all come from the
+    // provider offer cached by services/pricing.ts. The client's price is
+    // ignored. The quoted offer carries the exact provider item reference
+    // server-side, so the rent below buys exactly what was priced/shown.
+    // Unavailable/no-offer quotes throw before any charge or rent.
+    const { price, offer } = await quoteBuyPrice({
+      serverId,
+      serviceId: requestedServiceId,
+      countryCode: countryCode.trim().toUpperCase(),
+      provider,
+    });
     const user = await getUserById(req.user!.id);
     if (!user) throw notFound("Account not found");
     if (round2(user.balance) < price)
       throw new ApiError(402, `Insufficient balance — this number costs $${price.toFixed(2)} and your balance is $${user.balance.toFixed(2)}`);
 
-    // Rent the number from the provider for this server BEFORE charging our
-    // user: icksms only charges when a number is actually issued, and our
-    // user must only be charged when we actually have a number for them.
-    let providerId = "simulated";
-    let providerActivationId: string | null = null;
-    let providerPrice: number | null = null;
-    let providerExpiresAt: number | null = null;
-    let number = randomNumber(country);
-    if (provider.isReal) {
-      if (!provider.isConfigured()) {
-        console.warn(`[backend] Provider "${provider.id}" for server "${serverId}" is not configured (no API key) — falling back to simulated numbers. Set ${provider.id === "apicc" ? "APICC_API_KEY" : "ICKSMS_API_KEY"} in backend/.env.`);
-      } else {
-        try {
-          const rented = await provider.rentNumber({ service: svc.name, countryCode: country.code, serverId });
-          providerId = provider.id;
-          providerActivationId = rented.providerActivationId;
-          providerPrice = rented.price;
-          providerExpiresAt = rented.expiresAt;
-          number = rented.number;
-        } catch (e) {
-          if (e instanceof ProviderError) {
-            if (e.kind === "insufficient_provider_balance")
-              throw new ApiError(402, provider.id === "apicc" ? "Provider balance low — top up your api.cc account to rent real numbers." : "Provider balance low — top up your icksms account (USDT) to rent real numbers.");
-            if (e.kind === "no_stock" || e.kind === "not_found")
-              throw new ApiError(402, `No ${svc.name} numbers available for ${country.name} right now — try another service or country.`);
-            if (e.kind === "rate_limited")
-              throw new ApiError(429, "The number provider is rate-limited right now — please try again in a few seconds.");
-            if (e.kind === "auth")
-              throw new ApiError(502, "Number provider authentication failed — check the provider API key in backend/.env.");
-            throw new ApiError(502, `Number provider error: ${e.message}`);
-          }
-          throw e;
-        }
+    // Rent BEFORE charging our user: providers charge only when a number
+    // is issued, and our user is charged only when we have a number.
+    // No silent simulated fallback for a real provider: if it is not
+    // configured, quoteBuyPrice already blocked the buy as unavailable.
+    let rented;
+    try {
+      rented = await provider.rentNumber({
+        serviceId: offer.serviceId,
+        service: offer.serviceName,
+        countryCode: offer.countryCode,
+        serverId,
+        providerItemRef: offer.providerItemRef,
+        expectedProviderPrice: offer.providerPrice,
+      });
+    } catch (e) {
+      if (e instanceof ProviderError) {
+        if (e.kind === "insufficient_provider_balance")
+          throw new ApiError(402, provider.id === "apicc" ? "Provider balance low — top up your api.cc account to rent real numbers." : "Provider balance low — top up your icksms account (USDT) to rent real numbers.");
+        if (e.kind === "no_stock" || e.kind === "not_found")
+          throw new ApiError(402, `No ${offer.serviceName} numbers available for ${offer.countryName} right now — try another service or country.`);
+        if (e.kind === "rate_limited")
+          throw new ApiError(429, "The number provider is rate-limited right now — please try again in a few seconds.");
+        if (e.kind === "auth")
+          throw new ApiError(502, "Number provider authentication failed — check the provider API key in backend/.env.");
+        throw new ApiError(502, `Number provider error: ${e.message}`);
       }
+      throw e;
     }
 
     const now = Date.now();
@@ -86,12 +85,12 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
     const activation: ActivationRow = {
       id: `act-${now}-${Math.random().toString(36).slice(2, 8)}`,
       user_id: user.id,
-      service: svc.name,
-      country: country.name,
-      country_code: country.code,
+      service: offer.serviceName,
+      country: offer.countryName,
+      country_code: offer.countryCode,
       server: server.id,
       server_name: server.name,
-      number,
+      number: rented.number,
       price,
       status: "listening",
       code: null,
@@ -100,14 +99,14 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
       api_link: `${config.backendPublicUrl}/a/${token}`,
       api_token: token,
       refundable: server.refundable ? 1 : 0,
-      provider: providerId,
-      provider_activation_id: providerActivationId,
-      provider_price: providerPrice,
-      provider_expires_at: providerExpiresAt,
+      provider: provider.id,
+      provider_activation_id: rented.providerActivationId,
+      provider_price: rented.price ?? offer.providerPrice,
+      provider_expires_at: rented.expiresAt,
     };
     await Activation.create(activation);
     await User.updateOne({ id: user.id }, { $inc: { balance: -price } });
-    await addTransaction(user.id, "purchase", -price, `${svc.name} number (${server.name})`);
+    await addTransaction(user.id, "purchase", -price, `${offer.serviceName} number (${server.name})`);
     // Referral: 5% of the spend goes to the referrer (if this user was referred).
     if (user.referred_by) {
       const commission = round2(price * 0.05);
@@ -115,7 +114,7 @@ router.post("/buy", async (req: AuthedRequest, res, next) => {
       if (referrer && commission > 0) {
         await User.updateOne({ id: referrer.id }, { $inc: { balance: commission } });
         await Referral.updateOne({ referred_user_id: user.id }, { $inc: { earned: commission } });
-        await addTransaction(referrer.id, "referral", commission, `Referral commission — ${user.email} bought ${svc.name}`);
+        await addTransaction(referrer.id, "referral", commission, `Referral commission — ${user.email} bought ${offer.serviceName}`);
       }
     }
     res.status(201).json({ activation: publicActivation(activation), autoDeliverInMs: AUTO_DELIVER_MS });

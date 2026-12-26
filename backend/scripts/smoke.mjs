@@ -130,22 +130,21 @@ await check("top-up approve again -> 400 (no double credit)", async () => {
   expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
   return `HTTP ${r.status}`;
 });
-await check("catalog (4 servers, 52 services, 15 countries, pricing block)", async () => {
+let waUsOffer = null;
+await check("catalog (4 servers, dynamic simulated services/countries/offers)", async () => {
   const r = await req("/api/catalog", { token });
   expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
   expect(r.json?.servers?.length === 4, `servers=${r.json?.servers?.length}`);
-  expect(r.json?.services?.length === 52, `services=${r.json?.services?.length}`);
-  expect(r.json?.countries?.length === 15, `countries=${r.json?.countries?.length}`);
-  // Pricing block: per-server customer prices in USD + availability.
-  // Smoke runs unconfigured/simulated, so static catalog prices apply.
-  expect(r.json?.pricing?.currency === "USD", `pricing currency=${r.json?.pricing?.currency}`);
-  expect(Object.keys(r.json?.pricing?.servers || {}).length === 4, "pricing must cover 4 servers");
-  const globalPricing = r.json?.pricing?.servers?.global;
-  expect(globalPricing?.available === true, "global pricing must be available");
-  expect(globalPricing?.prices?.WhatsApp?.US === 0.25, `global WhatsApp US=${globalPricing?.prices?.WhatsApp?.US}`);
-  const pricingJson = JSON.stringify(r.json?.pricing || {});
-  expect(!pricingJson.includes("providerPrice") && !pricingJson.includes("markup"), "catalog pricing must not expose provider cost/markup");
-  return `HTTP ${r.status}`;
+  expect(r.json?.catalog?.currency === "USD", `catalog currency=${r.json?.catalog?.currency}`);
+  expect(Object.keys(r.json?.catalog?.servers || {}).length === 4, "catalog must cover 4 servers");
+  const globalCatalog = r.json?.catalog?.servers?.global;
+  expect(globalCatalog?.available === true && globalCatalog?.source === "simulated", `global source=${globalCatalog?.source}`);
+  expect(globalCatalog.serviceCount > 0 && globalCatalog.countryCount > 0 && globalCatalog.offerCount > 0, "dynamic counts must be > 0");
+  waUsOffer = globalCatalog.offers.find((o) => o.serviceId === "whatsapp" && o.countryCode === "US");
+  expect(waUsOffer && waUsOffer.price > 0 && waUsOffer.stock > 0, `WhatsApp US offer=${JSON.stringify(waUsOffer)}`);
+  const catalogJson = JSON.stringify(r.json?.catalog || {});
+  expect(!catalogJson.includes("providerPrice") && !catalogJson.includes("providerItemRef") && !catalogJson.includes("markup"), "catalog must not expose provider cost/item/markup");
+  return `HTTP ${r.status}, global offers=${globalCatalog.offerCount}, WhatsApp US $${waUsOffer.price}`;
 });
 await check("providers status (JWT, no provider balance)", async () => {
   const r = await req("/api/providers/status", { token });
@@ -182,17 +181,17 @@ await check("providers admin (simulated + icksms + api.cc, no secrets)", async (
   expect(!/api[_-]?key/i.test(r.text), "admin response contains API-key material/field");
   return `HTTP ${r.status}, providers=${Object.keys(byId).join(",")}`;
 });
-await check("buy Global OTP WhatsApp US ($0.25)", async () => {
-  const r = await req("/api/numbers/buy", { method: "POST", token, body: { service: "WhatsApp", countryCode: "US", serverId: "global" } });
+await check("buy Global OTP WhatsApp US (dynamic catalog price)", async () => {
+  const r = await req("/api/numbers/buy", { method: "POST", token, body: { serviceId: waUsOffer.serviceId, service: waUsOffer.serviceName, countryCode: "US", serverId: "global" } });
   expect(r.status === 201, `expected 201, got ${r.status} ${r.text}`);
-  expect(r.json?.activation?.price === 0.25, `expected price 0.25, got ${r.json?.activation?.price}`);
+  expect(r.json?.activation?.price === waUsOffer.price, `expected catalog price ${waUsOffer.price}, got ${r.json?.activation?.price}`);
   expect(r.json?.activation?.status === "listening", `status=${r.json?.activation?.status}`);
   num1 = r.json.activation;
   return `HTTP ${r.status}, ${num1.number}, price $${num1.price}`;
 });
-await check("buy with bad service -> 400", async () => {
-  const r = await req("/api/numbers/buy", { method: "POST", token, body: { service: "Nope", countryCode: "US", serverId: "global" } });
-  expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
+await check("buy with unknown dynamic service -> 409", async () => {
+  const r = await req("/api/numbers/buy", { method: "POST", token, body: { serviceId: "nope", countryCode: "US", serverId: "global" } });
+  expect(r.status === 409, `expected 409, got ${r.status} ${r.text}`);
   return `HTTP ${r.status}`;
 });
 await check("numbers list", async () => {
@@ -209,7 +208,7 @@ await check("wait ~8s, fetch number -> code auto-delivered", async () => {
   return `HTTP ${r.status}, status=${r.json.activation.status}, code=${r.json.activation.code}`;
 });
 await check("buy 2nd number (Global OTP Telegram US) + simulate-sms", async () => {
-  const b = await req("/api/numbers/buy", { method: "POST", token, body: { service: "Telegram", countryCode: "US", serverId: "global" } });
+  const b = await req("/api/numbers/buy", { method: "POST", token, body: { serviceId: "telegram", service: "Telegram", countryCode: "US", serverId: "global" } });
   expect(b.status === 201, `buy expected 201, got ${b.status} ${b.text}`);
   num2 = b.json.activation;
   const r = await req(`/api/numbers/${num2.id}/simulate-sms`, { method: "POST", token });
@@ -217,7 +216,7 @@ await check("buy 2nd number (Global OTP Telegram US) + simulate-sms", async () =
   return `HTTP ${r.status}, code=${r.json.activation.code}`;
 });
 await check("buy 3rd number (refundable) + cancel -> refund", async () => {
-  const b = await req("/api/numbers/buy", { method: "POST", token, body: { service: "Signal", countryCode: "US", serverId: "global" } });
+  const b = await req("/api/numbers/buy", { method: "POST", token, body: { serviceId: "tiktok", service: "TikTok", countryCode: "US", serverId: "global" } });
   expect(b.status === 201, `buy expected 201, got ${b.status} ${b.text}`);
   num3 = b.json.activation;
   const before = await req("/api/wallet", { token });
@@ -228,7 +227,7 @@ await check("buy 3rd number (refundable) + cancel -> refund", async () => {
   return `HTTP ${r.status}, refunded $${num3.price}, balance $${after.json.balance}`;
 });
 await check("cancel non-refundable number -> 400", async () => {
-  const b = await req("/api/numbers/buy", { method: "POST", token, body: { service: "WhatsApp", countryCode: "US", serverId: "real-sim" } });
+  const b = await req("/api/numbers/buy", { method: "POST", token, body: { serviceId: "whatsapp", service: "WhatsApp", countryCode: "US", serverId: "real-sim" } });
   expect(b.status === 201, `buy expected 201, got ${b.status} ${b.text}`);
   const r = await req(`/api/numbers/${b.json.activation.id}/cancel`, { method: "POST", token });
   expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
@@ -293,11 +292,12 @@ await check("referral: referred user spends -> referrer earns 5%", async () => {
   expect(sub.status === 200 && sub.json?.status === "pending", `top-up submit expected 200 pending, got ${sub.status} ${sub.text}`);
   const conf = await req(`/api/wallet/topup/${top.json.id}/approve`, { method: "POST", adminKey });
   expect(conf.status === 200, `top-up approve expected 200, got ${conf.status} ${conf.text}`);
-  const buy = await req("/api/numbers/buy", { method: "POST", token: reg.json.token, body: { service: "WhatsApp", countryCode: "US", serverId: "global" } });
+  const buy = await req("/api/numbers/buy", { method: "POST", token: reg.json.token, body: { serviceId: "whatsapp", service: "WhatsApp", countryCode: "US", serverId: "global" } });
   expect(buy.status === 201, `buy expected 201, got ${buy.status} ${buy.text}`);
   const mine = await req("/api/referrals", { token });
   expect(mine.json?.stats?.invited === 1, `invited=${mine.json?.stats?.invited}`);
-  expect(Math.abs(mine.json?.stats?.earned - 0.01) < 0.001, `earned=${mine.json?.stats?.earned}, expected 0.01 (5% of $0.25)`);
+  const expectedEarned = Math.round(waUsOffer.price * 0.05 * 100) / 100;
+  expect(Math.abs(mine.json?.stats?.earned - expectedEarned) < 0.001, `earned=${mine.json?.stats?.earned}, expected ${expectedEarned} (5% of $${waUsOffer.price})`);
   return `HTTP 200, invited=1, earned=$${mine.json.stats.earned}`;
 });
 await check("forgot-password always 200 (demo)", async () => {

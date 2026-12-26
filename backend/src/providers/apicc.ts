@@ -1,7 +1,13 @@
 import { config } from "../config";
-import { SERVICES } from "../data/catalog";
-import { COUNTRY_ALIASES, countryMatches, toServiceSlug } from "./icksms";
-import type { NumberProvider, ProviderServicePrice, ProviderSms, RentNumberInput, RentedNumber } from "./types";
+import {
+  countryMatches,
+  isSupportListing,
+  normalizeCountry,
+  normalizeService,
+  serviceNameMatches,
+  toServiceSlug,
+} from "./catalogNormalize";
+import type { NumberProvider, ProviderCatalogOffer, ProviderSms, RentNumberInput, RentedNumber } from "./types";
 import { ProviderError, type ProviderErrorKind } from "./types";
 
 /**
@@ -121,6 +127,7 @@ interface AppItem {
   id: number;
   cate_id?: number;
   name: string;
+  name_en?: string;
   price: number;
   /** Inventory count. */
   num: number;
@@ -162,12 +169,12 @@ function parseExpiry(v: unknown): number | null {
   return null;
 }
 
-/** Our ISO country code for an api.cc category name, or null if unknown. */
+/** Dynamic country identity for an api.cc category name. */
+function countryForCategoryName(name: string) {
+  return normalizeCountry(name);
+}
 function isoCodeForCategoryName(name: string): string | null {
-  for (const code of Object.keys(COUNTRY_ALIASES)) {
-    if (countryMatches(name, code)) return code;
-  }
-  return null;
+  return countryForCategoryName(name)?.code ?? null;
 }
 
 function parseCategories(data: unknown): Category[] {
@@ -194,6 +201,7 @@ function parseApps(data: unknown): AppItem[] {
       id,
       cate_id: asNumber(o.cate_id) ?? undefined,
       name: o.name.trim(),
+      name_en: typeof o.name_en === "string" && o.name_en.trim() ? o.name_en.trim() : undefined,
       price,
       num: asNumber(o.num) ?? 0,
     });
@@ -406,88 +414,75 @@ export class ApiCcProvider implements NumberProvider {
     return balance;
   }
 
-  /**
-   * Country categories from GET /api/v1/app/cate, mapped to our ISO codes
-   * where the category name is recognised (code is null when it is not).
-   */
+  /** Dynamic country categories mapped to stable country identities. */
   async listCountries(): Promise<unknown> {
     const categories = await this.fetchCategories();
-    return categories.map((c) => ({ id: c.id, name: c.name, code: isoCodeForCategoryName(c.name) }));
-  }
-
-  /**
-   * Services across all categories, mapped to our shape (slug via the
-   * shared toServiceSlug, price as reported — implied CNY, see header —
-   * stock from the app's inventory `num`). One app/list call per category;
-   * the throttle keeps this inside the per-minute limits.
-   */
-  async listServices(): Promise<unknown> {
-    const categories = await this.fetchCategories();
-    const services: Record<string, unknown>[] = [];
+    const byCode = new Map<string, { code: string; name: string }>();
     for (const category of categories) {
-      const apps = await this.fetchApps(category.id);
-      for (const app of apps) {
-        services.push({
-          id: app.id,
-          cateId: category.id,
-          country: category.name,
-          countryCode: isoCodeForCategoryName(category.name),
-          name: app.name,
-          slug: toServiceSlug(app.name),
-          price: app.price,
-          stock: app.num,
-        });
-      }
+      const country = countryForCategoryName(category.name);
+      if (country) byCode.set(country.code, country);
     }
-    return services;
+    return [...byCode.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Dynamic services derived from live catalog offers. */
+  async listServices(): Promise<unknown> {
+    const offers = await this.listCatalogOffers();
+    const byId = new Map<string, { id: string; name: string; countries: string[] }>();
+    for (const offer of offers) {
+      const entry = byId.get(offer.serviceId) ?? { id: offer.serviceId, name: offer.serviceName, countries: [] };
+      if (!entry.countries.includes(offer.countryCode)) entry.countries.push(offer.countryCode);
+      byId.set(offer.serviceId, entry);
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /**
-   * Normalized live prices for services/pricing.ts: for every catalog
-   * service/country, the cheapest in-stock app price (implied CNY — the
-   * pricing service converts it with APICC_CNY_USD_RATE). Only categories
-   * that map to one of our catalog countries are listed, which keeps the
-   * number of app/list calls (rate limit 24/60s per token) bounded; the
-   * pricing cache means this runs at most once per TTL, not per page load.
-   * Zero-stock apps and non-catalog services are skipped.
+   * Dynamic catalog offers for services/pricing.ts: every api.cc category
+   * and app, normalized (Chinese categories, name_en first, Chinese
+   * suffixes/notes stripped), cheapest in-stock app per service/country.
+   * Prices are implied CNY; pricing converts with APICC_CNY_USD_RATE.
+   * Support/price-issue listings are not services and are excluded.
    */
-  async listPrices(): Promise<ProviderServicePrice[]> {
+  async listCatalogOffers(): Promise<ProviderCatalogOffer[]> {
     const categories = await this.fetchCategories();
-    const cheapest = new Map<string, ProviderServicePrice>();
+    const cheapest = new Map<string, ProviderCatalogOffer>();
     for (const category of categories) {
-      const countryCode = isoCodeForCategoryName(category.name);
-      if (!countryCode) continue;
+      const country = countryForCategoryName(category.name);
+      if (!country) continue;
       const apps = await this.fetchApps(category.id);
       for (const app of apps) {
         if (app.num <= 0 || !Number.isFinite(app.price) || app.price <= 0) continue;
-        const service = SERVICES.find(
-          (s) =>
-            toServiceSlug(app.name) === toServiceSlug(s.name) ||
-            app.name.trim().toLowerCase() === s.name.trim().toLowerCase(),
-        );
+        if (isSupportListing(app.name) || isSupportListing(app.name_en)) continue;
+        const service = normalizeService(app.name, app.name_en);
         if (!service) continue;
-        const key = `${toServiceSlug(service.name)}|${countryCode}`;
+        const key = `${service.id}|${country.code}`;
         const existing = cheapest.get(key);
         if (!existing || app.price < existing.providerPrice) {
           cheapest.set(key, {
+            serviceId: service.id,
             serviceName: service.name,
-            serviceSlug: toServiceSlug(service.name),
-            countryCode,
+            countryCode: country.code,
+            countryName: country.name,
             providerPrice: app.price,
             currency: "CNY",
             stock: app.num,
+            providerItemRef: String(app.id),
+            validityLabel: null,
+            minDays: null,
+            maxDays: null,
           });
         }
       }
     }
     return [...cheapest.values()].sort(
-      (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryCode.localeCompare(b.countryCode),
+      (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryName.localeCompare(b.countryName),
     );
   }
 
   /**
    * READ-ONLY diagnostic for scripts/verify-provider.mjs: a compact raw
-   * sample of the category/app payloads so a live listPrices() matching
+   * sample of the category/app payloads so a live listCatalogOffers() matching
    * failure (0 priced combos despite a working token) can be diagnosed —
    * e.g. category names in Chinese that map to no catalog country, or app
    * names that match no catalog service. Prints ids/names/prices/stock
@@ -509,13 +504,13 @@ export class ApiCcProvider implements NumberProvider {
       const o = asRecord(item);
       const name = typeof o.name === "string" ? o.name : "";
       const mapped = name ? isoCodeForCategoryName(name) : null;
-      lines.push(`  category id=${debugValue(o.id)} name=${debugValue(o.name)} -> catalog country: ${mapped ?? "(no match)"}`);
+      lines.push(`  category id=${debugValue(o.id)} name=${debugValue(o.name)} -> dynamic country: ${mapped ?? "(no match)"}`);
     }
     const mappedCats = categories.filter((c) => isoCodeForCategoryName(c.name));
     lines.push(
       mappedCats.length > 0
         ? `category mapping: ${mappedCats.map((c) => `${c.name} -> ${isoCodeForCategoryName(c.name)}`).join(", ")}`
-        : "category mapping: NONE of the categories map to a catalog country — listPrices() therefore lists no apps at all",
+        : "category mapping: NONE of the categories map to a dynamic country — listCatalogOffers() therefore lists no apps at all",
     );
     // Sample apps from up to 3 categories: mapped ones first, else the first.
     const sampleCats = (mappedCats.length > 0 ? mappedCats : categories).slice(0, 3);
@@ -533,8 +528,13 @@ export class ApiCcProvider implements NumberProvider {
       }
       for (const item of rawApps.slice(0, 10)) {
         const o = asRecord(item);
+        const normalized = normalizeService(
+          typeof o.name === "string" ? o.name : null,
+          typeof o.name_en === "string" ? o.name_en : null,
+        );
         lines.push(
-          `    app id=${debugValue(o.id)} name=${debugValue(o.name)} price=${debugValue(o.price)} num=${debugValue(o.num)}`,
+          `    app id=${debugValue(o.id)} name=${debugValue(o.name)} name_en=${debugValue(o.name_en)} ` +
+            `normalized=${normalized ? `${normalized.name} (${normalized.id})` : "(excluded)"} price=${debugValue(o.price)} num=${debugValue(o.num)}`,
         );
       }
     }
@@ -543,41 +543,52 @@ export class ApiCcProvider implements NumberProvider {
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {
-    // 1. Resolve our ISO country code to an api.cc category.
-    const categories = await this.fetchCategories();
-    const category = categories.find((c) => countryMatches(c.name, input.countryCode));
-    if (!category) {
-      throw new ProviderError("no_stock", 409, `api.cc has no ${input.service} numbers for ${input.countryCode} right now`);
+    let appId: number;
+    let appPrice: number | null = input.expectedProviderPrice ?? null;
+
+    if (input.providerItemRef) {
+      // Exact item quoted from the cached dynamic catalog.
+      appId = Number(input.providerItemRef);
+      if (!Number.isFinite(appId)) {
+        throw new ProviderError("bad_request", 400, "Invalid api.cc catalog item reference");
+      }
+    } else {
+      // Resolve across every category for the country (e.g. US physical
+      // and virtual), using the same normalization as catalog pricing.
+      const categories = await this.fetchCategories();
+      const matchingCategories = categories.filter((c) => countryMatches(c.name, input.countryCode));
+      if (matchingCategories.length === 0) {
+        throw new ProviderError("no_stock", 409, `api.cc has no ${input.service} numbers for ${input.countryCode} right now`);
+      }
+      const wantedId = input.serviceId || toServiceSlug(input.service);
+      const candidates: AppItem[] = [];
+      for (const category of matchingCategories) {
+        const apps = await this.fetchApps(category.id);
+        candidates.push(
+          ...apps.filter(
+            (a) =>
+              a.num > 0 &&
+              !isSupportListing(a.name) &&
+              !isSupportListing(a.name_en) &&
+              serviceNameMatches(a.name, a.name_en, wantedId),
+          ),
+        );
+      }
+      if (candidates.length === 0) {
+        throw new ProviderError("no_stock", 409, `api.cc has no ${input.service} numbers for ${input.countryCode} right now`);
+      }
+      candidates.sort((a, b) => a.price - b.price);
+      appId = candidates[0].id;
+      appPrice = candidates[0].price;
     }
 
-    // 2. Find the app for our service in that category. Try the documented
-    // fuzzy name filter first (guards against a truncated unfiltered list),
-    // then fall back to the full category list. Matching is by slug either
-    // way, and the cheapest in-stock app wins (one OTP needs no more).
-    const slug = toServiceSlug(input.service);
-    const matches = (apps: AppItem[]) =>
-      apps.filter(
-        (a) =>
-          a.num > 0 &&
-          (toServiceSlug(a.name) === slug || a.name.trim().toLowerCase() === input.service.trim().toLowerCase()),
-      );
-    let candidates = matches(await this.fetchApps(category.id, input.service));
-    if (candidates.length === 0) {
-      candidates = matches(await this.fetchApps(category.id));
-    }
-    if (candidates.length === 0) {
-      throw new ProviderError("no_stock", 409, `api.cc has no ${input.service} numbers for ${input.countryCode} right now`);
-    }
-    candidates.sort((a, b) => a.price - b.price);
-    const app = candidates[0];
-
-    // 3. Buy one. NOTE: buy/create has ~1-minute duplicate-submit
+    // Buy one. NOTE: buy/create has ~1-minute duplicate-submit
     // protection and no idempotency key, so this call is never retried
     // automatically — a failure surfaces to the caller as-is.
     const data = asRecord(
       await this.request<unknown>(ENDPOINTS.rentNumber, {
         method: "POST",
-        body: { num: 1, app_id: app.id, type: APP_TYPE_FIRST_PURCHASE },
+        body: { num: 1, app_id: appId, type: APP_TYPE_FIRST_PURCHASE },
       }),
     );
     const list = Array.isArray(data.list) ? data.list : [];
@@ -598,8 +609,8 @@ export class ApiCcProvider implements NumberProvider {
       number: String(tel),
       expiresAt: parseExpiry(first.end_time),
       // No charged-amount field in the buy response: the provider cost is
-      // the app price from app/list (implied CNY — see header caveat).
-      price: app.price,
+      // the quoted app price from app/list (implied CNY — see header).
+      price: appPrice,
     };
   }
 
