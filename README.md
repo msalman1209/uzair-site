@@ -57,7 +57,7 @@ charges from the same cached source.
 
 - When a server's provider is real and configured (icksms / api.cc key set),
   the price is the provider's live cost converted to USD **plus
-  `PRICE_MARKUP_PERCENT`** (default **50** — provider $1.00 → customer $1.50),
+  `PRICE_MARKUP_PERCENT`** (default **20** — provider $1.00 → customer $1.20),
   rounded to cents with a $0.10 minimum. icksms prices are USDT (treated as
   USD 1:1); api.cc prices are yuan-implied and converted with
   `APICC_CNY_USD_RATE` (default 0.14, keep it current yourself).
@@ -148,7 +148,7 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | `ICKSMS_BASE_URL` | `https://icksms.com` (default) |
      | `APICC_API_KEY` | Only if `SMS_PROVIDER=apicc` — generate/view the API Token at api.cc → Personal Center → API Settings |
      | `APICC_BASE_URL` | `https://api.cc` (default) |
-     | `PRICE_MARKUP_PERCENT` | Customer markup over live provider cost (default `50`) |
+     | `PRICE_MARKUP_PERCENT` | Customer markup over live provider cost (default `20`) |
      | `APICC_CNY_USD_RATE` | Approximate CNY→USD rate for api.cc prices (default `0.14`; keep current) |
      | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
      | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |
