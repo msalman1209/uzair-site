@@ -13,11 +13,16 @@
 //      GET /api/v1/profile/info, prices via GET /api/v1/app/cate +
 //      POST /api/v1/app/list) and prints the balance plus a sample of live
 //      provider prices with our customer price (PRICE_MARKUP_PERCENT,
-//      default 50; api.cc CNY converted with APICC_CNY_USD_RATE). It NEVER
+//      default 20; api.cc CNY converted with APICC_CNY_USD_RATE). It NEVER
 //      rents/buys a number, so it cannot spend any provider balance. Endpoints are the
 //      real ones from the docs pages (https://icksms.com/app/apidoc and
 //      https://api.cc/user/account/apiDocs); they live in
 //      src/providers/icksms.ts and src/providers/apicc.ts ENDPOINTS.
+//   4. If a configured provider returns 0 priced combos (or --debug is
+//      passed), it also prints a compact RAW sample from that provider
+//      (field names + name/country/price/stock values only, never keys)
+//      via the adapter's debugPriceSample(), so a live price-matching
+//      failure can be diagnosed. Still read-only.
 //
 // Exit codes: 0 = at least one provider configured and every configured
 // provider reachable and answering; 2 = neither provider configured;
@@ -62,6 +67,22 @@ function envNumber(name, fallback, isValid) {
 }
 const markupPercent = envNumber("PRICE_MARKUP_PERCENT", 20, (v) => v >= 0 && v <= 1000);
 const apiccCnyUsdRate = envNumber("APICC_CNY_USD_RATE", 0.14, (v) => v > 0 && v <= 10);
+const debugFlag = process.argv.includes("--debug");
+
+/**
+ * Print the adapter's raw price sample (diagnosis for 0 priced combos).
+ * A debug failure never changes the exit code — balance/prices already
+ * succeeded by the time this runs.
+ */
+async function printDebugSample(providerName, provider) {
+  console.log(`${providerName} raw sample (read-only, for price-matching diagnosis):`);
+  try {
+    const sample = await provider.debugPriceSample();
+    for (const line of sample.split("\n")) console.log(`  ${line}`);
+  } catch (e) {
+    console.log(`  raw sample FAILED: ${e.message} (HTTP ${e.status ?? "?"}, kind: ${e.kind ?? "?"})`);
+  }
+}
 
 /** Print up to 10 popular-service live prices: provider cost -> USD -> our price. */
 function printPriceSample(providerName, entries) {
@@ -139,6 +160,7 @@ if (!icksmsKeySet) {
     const prices = await provider.listPrices();
     console.log(`icksms prices: ${prices.length} in-stock catalog service/country prices returned`);
     printPriceSample("icksms", prices);
+    if (prices.length === 0 || debugFlag) await printDebugSample("icksms", provider);
     console.log("icksms OK: reachable and answering with this key.");
   } catch (e) {
     failureCount++;
@@ -166,6 +188,7 @@ if (!apiccKeySet) {
     const prices = await provider.listPrices();
     console.log(`api.cc prices: ${prices.length} in-stock catalog service/country prices returned`);
     printPriceSample("api.cc", prices);
+    if (prices.length === 0 || debugFlag) await printDebugSample("api.cc", provider);
     console.log("api.cc OK: reachable and answering with this token.");
   } catch (e) {
     failureCount++;

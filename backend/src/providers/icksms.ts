@@ -298,6 +298,13 @@ function parseSmsCode(data: Record<string, unknown>): string | null {
   return null;
 }
 
+/** Truncate a value for debug-sample output (never used for keys/tokens). */
+function debugValue(v: unknown): string {
+  if (v === undefined) return "(absent)";
+  const s = typeof v === "string" ? v : JSON.stringify(v) ?? String(v);
+  return s.length > 60 ? `${s.slice(0, 57)}...` : s;
+}
+
 export class IckSmsProvider implements NumberProvider {
   readonly id = "icksms";
   readonly name = "icksms.com (customer API)";
@@ -478,6 +485,92 @@ export class IckSmsProvider implements NumberProvider {
     return [...cheapest.values()].sort(
       (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryCode.localeCompare(b.countryCode),
     );
+  }
+
+  /**
+   * READ-ONLY diagnostic for scripts/verify-provider.mjs: a compact raw
+   * sample of the market payload so a live listPrices() matching failure
+   * (0 priced combos despite a working key) can be diagnosed from the
+   * actual field names/values. Prints field NAMES plus name/country/
+   * price/stock values only — never the API key, never the full payload.
+   * Deliberately inspects the RAW payload, not parseMarketRows() output,
+   * because the parser itself may be dropping every row.
+   */
+  async debugPriceSample(): Promise<string> {
+    const payload = await this.request<unknown>(ENDPOINTS.services);
+    const lines: string[] = [];
+    const obj = (payload && typeof payload === "object" && !Array.isArray(payload)
+      ? payload
+      : {}) as Record<string, unknown>;
+    lines.push(
+      Array.isArray(payload)
+        ? "market payload: top-level array"
+        : `market payload top-level keys: ${Object.keys(obj).join(", ") || "(none)"}`,
+    );
+    // The matcher reads obj.rows; show every candidate array so a renamed
+    // container field is obvious.
+    const candidates = ["rows", "data", "items", "list", "projects", "results"];
+    let rawRows: Record<string, unknown>[] = [];
+    let container = "";
+    for (const name of candidates) {
+      const v = obj[name];
+      if (Array.isArray(v)) {
+        lines.push(`  payload.${name}: array of ${v.length}`);
+        if (!container) {
+          container = name;
+          rawRows = v.filter((r) => r && typeof r === "object") as Record<string, unknown>[];
+        }
+      }
+    }
+    if (Array.isArray(payload)) {
+      container = "(top-level)";
+      rawRows = payload.filter((r) => r && typeof r === "object") as Record<string, unknown>[];
+    }
+    if (!container) {
+      lines.push("  NO array field found in market payload — matcher expects payload.rows[]");
+      return lines.join("\n");
+    }
+    const parsed = parseMarketRows(payload);
+    lines.push(
+      `market rows: ${rawRows.length} raw in payload.${container}, ${parsed.length} survive parseMarketRows() (needs string item_key + name)`,
+    );
+    if (rawRows.length > 0) {
+      lines.push(`  first row field names: ${Object.keys(rawRows[0]).join(", ")}`);
+    }
+    const countryFields = ["country", "country_name", "country_code", "region"];
+    const countries = new Set<string>();
+    for (const row of rawRows) {
+      for (const f of countryFields) {
+        if (typeof row[f] === "string" && row[f].trim()) countries.add(`${f}=${row[f].trim()}`);
+      }
+      if (countries.size >= 20) break;
+    }
+    lines.push(
+      `  distinct country values (up to 20): ${[...countries].slice(0, 20).join(" | ") || "(no country-ish field on any row)"}`,
+    );
+    lines.push("  first 10 raw rows (name/project/country/price/stock fields):");
+    for (const row of rawRows.slice(0, 10)) {
+      const tiers = Array.isArray(row.price_tiers) ? (row.price_tiers as Record<string, unknown>[]) : null;
+      const tierText = tiers
+        ? `price_tiers[${tiers.length}]` +
+          tiers
+            .slice(0, 3)
+            .map(
+              (t) =>
+                ` {unit_price=${debugValue(t?.unit_price)} price=${debugValue(t?.price)} stock_available=${debugValue(t?.stock_available)} stock=${debugValue(t?.stock)} days=${debugValue(t?.days)} is_available=${debugValue(t?.is_available)}}`,
+            )
+            .join("")
+        : "price_tiers=(absent/not array)";
+      lines.push(
+        `    name=${debugValue(row.name)} project=${debugValue(row.project)} country=${debugValue(row.country)} ` +
+          `unit_price=${debugValue(row.unit_price)} stock_available=${debugValue(row.stock_available)} ${tierText}`,
+      );
+    }
+    const firstTier = rawRows
+      .map((r) => (Array.isArray(r.price_tiers) ? r.price_tiers[0] : undefined))
+      .find((t) => t && typeof t === "object") as Record<string, unknown> | undefined;
+    if (firstTier) lines.push(`  first price_tiers[] entry field names: ${Object.keys(firstTier).join(", ")}`);
+    return lines.join("\n");
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {

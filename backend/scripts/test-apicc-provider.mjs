@@ -461,6 +461,22 @@ await test("ENDPOINTS map uses real api.cc paths, no cancel", async () => {
   expect(!("cancelNumber" in ENDPOINTS) && !("cancel" in ENDPOINTS), "cancel must not be in ENDPOINTS");
 });
 
+// 24. debugPriceSample: raw categories/apps + mapping, no token leak
+await test("debugPriceSample shows raw categories/apps and mapping without leaking the token", async () => {
+  fetchHandler = async (url) => {
+    const path = parseUrl({ url: String(url) }).pathname;
+    if (path === "/api/v1/app/cate") {
+      return jsonResponse(envelope({ list: [{ id: 2, name: "美国" }, { id: 3, name: "Canada" }], total: 2 }));
+    }
+    return jsonResponse(envelope({ list: [{ id: 11, cate_id: 3, name: "WhatsApp", price: 10, num: 5 }], total: 1 }));
+  };
+  const sample = await provider().debugPriceSample();
+  expect(sample.includes("category id=2 name=美国 -> catalog country: (no match)"), sample);
+  expect(sample.includes("category mapping: Canada -> CA"), sample);
+  expect(sample.includes("app id=11 name=WhatsApp price=10 num=5"), sample);
+  expect(!sample.includes(FAKE_TOKEN), "debug sample must never contain the token");
+});
+
 console.log(`\n${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.log("Failed: " + failures.join(", "));
