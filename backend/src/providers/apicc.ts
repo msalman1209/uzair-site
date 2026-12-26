@@ -219,6 +219,13 @@ function extractOtp(data: Record<string, unknown>): string | null {
   return m ? m[1] : null;
 }
 
+/** Truncate a value for debug-sample output (never used for keys/tokens). */
+function debugValue(v: unknown): string {
+  if (v === undefined) return "(absent)";
+  const s = typeof v === "string" ? v : JSON.stringify(v) ?? String(v);
+  return s.length > 60 ? `${s.slice(0, 57)}...` : s;
+}
+
 export class ApiCcProvider implements NumberProvider {
   readonly id = "apicc";
   readonly name = "api.cc";
@@ -476,6 +483,63 @@ export class ApiCcProvider implements NumberProvider {
     return [...cheapest.values()].sort(
       (a, b) => a.serviceName.localeCompare(b.serviceName) || a.countryCode.localeCompare(b.countryCode),
     );
+  }
+
+  /**
+   * READ-ONLY diagnostic for scripts/verify-provider.mjs: a compact raw
+   * sample of the category/app payloads so a live listPrices() matching
+   * failure (0 priced combos despite a working token) can be diagnosed —
+   * e.g. category names in Chinese that map to no catalog country, or app
+   * names that match no catalog service. Prints ids/names/prices/stock
+   * only — never the account token, never the full payload. Inspects the
+   * RAW envelope data, not just parseCategories()/parseApps() output,
+   * because the parsers themselves may be dropping everything.
+   */
+  async debugPriceSample(): Promise<string> {
+    const lines: string[] = [];
+    const cateData = await this.request<unknown>(ENDPOINTS.countries);
+    const cateObj = asRecord(cateData);
+    lines.push(`app/cate data keys: ${Object.keys(cateObj).join(", ") || "(none)"}`);
+    const rawCats = Array.isArray(cateObj.list) ? (cateObj.list as unknown[]) : [];
+    lines.push(
+      `categories: ${rawCats.length} raw in data.list, ${parseCategories(cateData).length} survive parseCategories() (needs numeric id + string name)`,
+    );
+    const categories = parseCategories(cateData);
+    for (const item of rawCats) {
+      const o = asRecord(item);
+      const name = typeof o.name === "string" ? o.name : "";
+      const mapped = name ? isoCodeForCategoryName(name) : null;
+      lines.push(`  category id=${debugValue(o.id)} name=${debugValue(o.name)} -> catalog country: ${mapped ?? "(no match)"}`);
+    }
+    const mappedCats = categories.filter((c) => isoCodeForCategoryName(c.name));
+    lines.push(
+      mappedCats.length > 0
+        ? `category mapping: ${mappedCats.map((c) => `${c.name} -> ${isoCodeForCategoryName(c.name)}`).join(", ")}`
+        : "category mapping: NONE of the categories map to a catalog country — listPrices() therefore lists no apps at all",
+    );
+    // Sample apps from up to 3 categories: mapped ones first, else the first.
+    const sampleCats = (mappedCats.length > 0 ? mappedCats : categories).slice(0, 3);
+    for (const category of sampleCats) {
+      const body: Record<string, unknown> = { cate_id: category.id, type: APP_TYPE_FIRST_PURCHASE };
+      const appData = await this.request<unknown>(ENDPOINTS.services, { method: "POST", body });
+      const appObj = asRecord(appData);
+      const rawApps = Array.isArray(appObj.list) ? (appObj.list as unknown[]) : [];
+      lines.push(
+        `apps for category id=${category.id} (${category.name}): data keys ${Object.keys(appObj).join(", ") || "(none)"}; ` +
+          `${rawApps.length} raw in data.list, ${parseApps(appData).length} survive parseApps() (needs numeric id + price + string name)`,
+      );
+      if (rawApps.length > 0) {
+        lines.push(`  first app field names: ${Object.keys(asRecord(rawApps[0])).join(", ")}`);
+      }
+      for (const item of rawApps.slice(0, 10)) {
+        const o = asRecord(item);
+        lines.push(
+          `    app id=${debugValue(o.id)} name=${debugValue(o.name)} price=${debugValue(o.price)} num=${debugValue(o.num)}`,
+        );
+      }
+    }
+    if (sampleCats.length === 0) lines.push("apps: no categories to sample");
+    return lines.join("\n");
   }
 
   async rentNumber(input: RentNumberInput): Promise<RentedNumber> {

@@ -387,6 +387,31 @@ await test("ENDPOINTS map uses real icksms paths, no cancel", async () => {
   expect(!("cancelNumber" in ENDPOINTS) && !("cancel" in ENDPOINTS), "cancel must not be in ENDPOINTS");
 });
 
+// 22. debugPriceSample: raw field names/values for matching diagnosis, no key
+await test("debugPriceSample shows raw market shape without leaking the key", async () => {
+  fetchHandler = async () =>
+    jsonResponse({
+      ok: true,
+      rows: [
+        {
+          item_key: "wa-us",
+          name: "WhatsApp",
+          project: "whatsapp",
+          country: "美国",
+          unit_price: 1.5,
+          stock_available: 10,
+          price_tiers: [{ item_key: "wa-us-2d", unit_price: 1.5, stock_available: 10, days: 2, is_available: true }],
+        },
+      ],
+    });
+  const sample = await provider().debugPriceSample();
+  expect(sample.includes("market payload top-level keys: ok, rows"), sample);
+  expect(sample.includes("1 raw in payload.rows, 1 survive parseMarketRows()"), sample);
+  expect(sample.includes("country=美国"), sample);
+  expect(sample.includes("name=WhatsApp"), sample);
+  expect(!sample.includes(FAKE_KEY), "debug sample must never contain the API key");
+});
+
 console.log(`\n${passed} passed, ${failed} failed.`);
 if (failed > 0) {
   console.log("Failed: " + failures.join(", "));
