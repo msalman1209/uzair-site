@@ -7,5 +7,14 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const sora = Sora({ subsets: ["latin"], variable: "--font-sora", weight: ["500", "600", "700", "800"] });
 export const metadata: Metadata = { title: "NEXTPVA — Virtual Numbers for Instant OTP Verification", description: "VoIP and Non-VoIP numbers. Verified in seconds. One account, five servers plus All in One, live provider numbers." };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return (<html lang="en"><body className={`${inter.variable} ${sora.variable} font-sans`}><StoreProvider>{children}<StatusBanner /></StoreProvider></body></html>);
+  // No-flash theme init: apply the persisted dark class before paint.
+  const themeInit = `(function(){try{var t=localStorage.getItem("uzair-theme");if(t==="dark"||(!t&&window.matchMedia("(prefers-color-scheme: dark)").matches)){document.documentElement.classList.add("dark");}}catch(e){}})();`;
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: themeInit }} /></head>
+      <body className={`${inter.variable} ${sora.variable} font-sans`}>
+        <StoreProvider>{children}<StatusBanner /></StoreProvider>
+      </body>
+    </html>
+  );
 }

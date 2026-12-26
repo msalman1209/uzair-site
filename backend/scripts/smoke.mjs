@@ -268,12 +268,14 @@ await check("top-up submit again after approval -> 400", async () => {
   expect(r.status === 400, `expected 400, got ${r.status} ${r.text}`);
   return `HTTP ${r.status}`;
 });
-await check("api-keys get + regenerate", async () => {
+await check("api-keys: new user has none -> generate -> regenerate", async () => {
   const g = await req("/api/api-keys", { token });
-  expect(g.status === 200 && g.json?.key?.startsWith("npk_"), `expected npk_ key, got ${g.status} ${g.text}`);
-  expect(g.json?.masked?.includes("••"), "expected masked key");
+  expect(g.status === 200 && g.json?.key === null && g.json?.hasKey === false, `expected no key initially, got ${g.status} ${g.text}`);
+  const gen = await req("/api/api-keys/generate", { method: "POST", token });
+  expect(gen.status === 200 && gen.json?.key?.startsWith("npk_") && gen.json?.hasKey === true, `expected generated npk_ key, got ${gen.status} ${gen.text}`);
+  expect(gen.json?.masked?.includes("••"), "expected masked key");
   const r = await req("/api/api-keys/regenerate", { method: "POST", token });
-  expect(r.status === 200 && r.json?.key?.startsWith("npk_") && r.json.key !== g.json.key, `expected new key, got ${r.status} ${r.text}`);
+  expect(r.status === 200 && r.json?.key?.startsWith("npk_") && r.json.key !== gen.json.key, `expected new key, got ${r.status} ${r.text}`);
   apiKey = r.json.key;
   return `HTTP ${r.status}, new key ${apiKey.slice(0, 12)}…`;
 });
@@ -330,14 +332,15 @@ await check("referral: referred user spends -> referrer earns 5%", async () => {
   expect(Math.abs(mine.json?.stats?.earned - expectedEarned) < 0.001, `earned=${mine.json?.stats?.earned}, expected ${expectedEarned} (5% of $${waUsOffer.price})`);
   return `HTTP 200, invited=1, earned=$${mine.json.stats.earned}`;
 });
-await check("forgot-password always 200 (demo)", async () => {
+await check("forgot-password unconfigured SMTP -> honest 503", async () => {
   const r = await req("/api/auth/forgot-password", { method: "POST", body: { email } });
-  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  expect(r.status === 503 && /not configured/i.test(r.json?.error || ""), `expected 503 not configured, got ${r.status} ${r.text}`);
   return `HTTP ${r.status}`;
 });
 await check("change-password", async () => {
   const r = await req("/api/auth/change-password", { method: "POST", token, body: { currentPassword: password, newPassword: "smoke-pass-456" } });
-  expect(r.status === 200, `expected 200, got ${r.status} ${r.text}`);
+  expect(r.status === 200 && r.json?.token, `expected 200 + fresh token, got ${r.status} ${r.text}`);
+  token = r.json.token;
   const login = await req("/api/auth/login", { method: "POST", body: { email, password: "smoke-pass-456" } });
   expect(login.status === 200, `re-login expected 200, got ${login.status} ${login.text}`);
   return `HTTP ${r.status}, re-login OK`;

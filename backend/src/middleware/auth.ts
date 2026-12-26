@@ -13,9 +13,14 @@ export async function requireAuth(req: AuthedRequest, _res: Response, next: Next
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) return next(unauthorized("Missing Authorization header"));
   try {
-    const payload = jwt.verify(token, config.jwtSecret) as { sub: string };
+    const payload = jwt.verify(token, config.jwtSecret) as { sub: string; tv?: number };
     const user = await getUserById(payload.sub);
-    if (!user) return next(unauthorized("Account not found"));
+    if (!user || user.deleted_at) return next(unauthorized("Account not found"));
+    // Token version: bumped on password change / sign-out-everywhere /
+    // account deletion. Old tokens without a version count as version 0,
+    // so they stay valid only while the account version is still 0.
+    if ((payload.tv ?? 0) !== (user.token_version ?? 0))
+      return next(unauthorized("Session expired — please log in again"));
     req.user = user;
     next();
   } catch (e) {
@@ -54,6 +59,6 @@ export function requireAdminKey(req: Request, _res: Response, next: NextFunction
   next();
 }
 
-export function signToken(userId: string): string {
-  return jwt.sign({ sub: userId }, config.jwtSecret, { expiresIn: "7d" });
+export function signToken(userId: string, tokenVersion = 0): string {
+  return jwt.sign({ sub: userId, tv: tokenVersion }, config.jwtSecret, { expiresIn: "7d" });
 }

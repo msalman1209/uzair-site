@@ -94,6 +94,12 @@ npm run dev                        # http://localhost:3000
 | `APICC_FX_LIVE` | `1` (on) | Live CNY→USD FX: Frankfurter/ECB then open.er-api, ~4s timeout each, ~6h cache, stale-on-error. `0` forces the env rate only |
 | `SMS_PROVIDER_LTR1` / `_LTR2` / `_STR1` / `_STR2` / `_GLOBAL` | (empty) | Provider per Phase 1 server: `simulated` \| `icksms` \| `apicc`. Resolution: new var → legacy var → explicit `SMS_PROVIDER` → server default |
 | `SMS_PROVIDER_REAL_SIM` / `_API` / `_AREA_CODE` | (empty) | Legacy vars, still honoured: ltr2←REAL_SIM, ltr1←API, str1/str2←AREA_CODE |
+| `WALLET_USDT_TRC20_ADDRESS` / `WALLET_USDT_BEP20_ADDRESS` / `WALLET_USDC_BEP20_ADDRESS` / `WALLET_BTC_ADDRESS` / `WALLET_ETH_ADDRESS` / `WALLET_LTC_ADDRESS` / `WALLET_SOL_ADDRESS` | (empty) | Your own receiving addresses. All 8 wallet methods are listed; a crypto method is available only when its address is set. Card is always unavailable (not set up yet) |
+| `ADMIN_API_KEY` | (empty) | Operator key for top-up approve/reject + pending queue + Providers admin. Until set, no top-up can be approved |
+| `DASHBOARD_BANNER_TEXT` | (empty) | Dashboard banner via `GET /api/site-config`; empty = hidden |
+| `SUPPORT_TELEGRAM_URL` | (empty) | Telegram support link via `GET /api/site-config`; empty = null |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | (empty) / `587` | Password-reset email. Host+user+pass+from all required or forgot-password returns honest 503. `SMTP_SECURE=1` implicit TLS (465), `=0` STARTTLS mode, empty = implicit only on 465 |
+| `TWO_FACTOR_ENCRYPTION_KEY` | (empty) | Encrypts 2FA secrets at rest (AES-256-GCM; 64-hex/base64-32/passphrase). Empty = derived from `JWT_SECRET` (rotating it breaks stored 2FA) |
 
 ## Endpoints
 
@@ -110,11 +116,26 @@ GET /api/health                                  -> { "status": "ok" }
 ```
 POST /api/auth/register   { name, email, password, referralCode? }
                         -> 201 { token, user } — new accounts start at $0.00, own referral code
-POST /api/auth/login      { email, password } -> { token, user }
-GET  /api/auth/me         (Bearer)            -> { user }
-POST /api/auth/forgot-password { email }      -> 200 always (demo — no email is sent)
+POST /api/auth/login      { email, password, code? } -> { token, user }
+                        2FA enabled + code missing/wrong -> 401 { error, code: "two_factor_required" }
+GET  /api/auth/me         (Bearer)            -> { user }  (user includes notifications + twoFactorEnabled)
 PATCH /api/auth/me        (Bearer) { name?, email?, notifications? } -> { user }
-POST /api/auth/change-password (Bearer) { currentPassword, newPassword } -> { message }
+                        (notifications values must be booleans: email/sms/lowBalance)
+POST /api/auth/change-password (Bearer) { currentPassword, newPassword }
+                        -> { message, token } fresh token; other sessions invalidated
+POST /api/auth/sign-out-everywhere (Bearer)   -> { message } (all tokens incl. current invalidated)
+POST /api/auth/2fa/setup   (Bearer) { password } -> { secret, otpauthUrl } (secret shown once, pending)
+POST /api/auth/2fa/verify  (Bearer) { code }     -> enables TOTP 2FA
+POST /api/auth/2fa/disable (Bearer) { password, code } -> disables TOTP 2FA
+POST /api/auth/delete-account (Bearer) { password, confirm: "DELETE" }
+                        -> soft delete: email/name anonymised, API key revoked, tokens
+                           invalidated, login/API refuse; activations/transactions are
+                           retained for records but inaccessible
+POST /api/auth/forgot-password { email }
+                        -> SMTP unconfigured: 503 honest error (nothing sent);
+                           configured: generic 200 + emailed reset link
+                           (FRONTEND_URL/reset-password?token=..., hashed, single-use, 1h)
+POST /api/auth/reset-password { token, newPassword } -> { message } (sessions invalidated)
 ```
 
 ```bash
@@ -126,20 +147,31 @@ curl -X POST http://localhost:4000/api/auth/register \
 ### Wallet (Bearer)
 
 ```
-GET  /api/wallet                    -> { balance, transactions: [{ id, type, amount, desc, date }] }
-GET  /api/wallet/methods            -> { methods: [{ id, label, address, note }] } (only methods with a configured address)
-POST /api/wallet/topup              { amount, method: USDT_TRC20|BTC|ETH }
-                                    -> 201 { id, amount, method, address, status: "pending" } (your own configured address)
+GET  /api/wallet                    -> { balance,
+                                         transactions: [{ id, type, amount, desc, detail, status: "completed", date }],
+                                         topups: [{ id, amount, method, methodLabel, address, status, txRef, createdAt, confirmedAt }],
+                                         history: [transactions + pending/rejected topups; confirmed topups once] }
+GET  /api/wallet/methods            -> { methods: [all 8: USDT_TRC20, USDT_BEP20, USDC_BEP20, BTC, ETH, LTC, SOL, CARD]
+                                         each { id, label, asset, network, note, minAmount, eta,
+                                                address|null, configured, available, unavailableReason|null } }
+POST /api/wallet/topup              { amount, method }
+                                    -> 201 { id, amount, method, methodLabel, address, status: "pending", ... }
+                                       (configured crypto only; card rejected — not set up yet;
+                                        minimums USDT/USDC $1, LTC/SOL $2, BTC/ETH $5)
 POST /api/wallet/topup/:id/confirm  { txRef? } -> { id, status: "pending", ... } — user submits "I have paid"; NOTHING is credited
 POST /api/wallet/topup/:id/approve  (X-Admin-Key) -> { id, status: "confirmed", amount, balance } — operator verified the payment
 POST /api/wallet/topup/:id/reject   (X-Admin-Key) -> { id, status: "rejected", amount }
-GET  /api/wallet/topups/pending     (X-Admin-Key) -> { pending: [{ id, amount, method, txRef, userEmail, ... }] }
+GET  /api/wallet/topups/pending     (X-Admin-Key) -> { pending: [{ id, amount, method, methodLabel, status, txRef, userEmail, ... }] }
+# Approve/reject also create a user notification (topup_approved / topup_rejected).
 GET  /api/wallet/topup/:id          -> top-up status
 ```
 
-Set the receiving addresses in `backend/.env` (`WALLET_USDT_TRC20_ADDRESS`, optional
-`WALLET_BTC_ADDRESS` / `WALLET_ETH_ADDRESS`) and the operator key (`ADMIN_API_KEY`).
-A method with no address configured is not offered at all — no demo address is ever shown.
+Set the receiving addresses in `backend/.env` (`WALLET_USDT_TRC20_ADDRESS`,
+`WALLET_USDT_BEP20_ADDRESS`, `WALLET_USDC_BEP20_ADDRESS`, `WALLET_BTC_ADDRESS`,
+`WALLET_ETH_ADDRESS`, `WALLET_LTC_ADDRESS`, `WALLET_SOL_ADDRESS`) and the operator
+key (`ADMIN_API_KEY`). All 8 methods are listed; a crypto method is available only
+when its address is set (otherwise `address: null` + honest reason — never a demo
+address). Card is listed unavailable: card payments are not set up yet (no gateway).
 
 ### Catalog
 
@@ -276,6 +308,14 @@ GET  /api/numbers/:id  -> { activation }
 POST /api/numbers/:id/cancel       -> { activation, balance } (refundable + listening + no code only;
                                       real-provider activations are non-refundable)
 POST /api/numbers/:id/simulate-sms -> { activation } (demo code now; real: poll provider)
+POST /api/numbers/transfer         { activationId? | phoneNumber?, email }
+POST /api/numbers/:id/transfer     { email }
+  -> { activation: { id, number, recipientEmail, status }, transferred: { ...same }, message }
+# Transfer an own waiting/received, not-expired number to another existing
+# account (not self; ambiguous phone match -> 409). Atomic; the per-number
+# API token/link rotate (sender's old /a/<token> stops working); provider
+# polling continues under the recipient. Both users get a $0 "transfer"
+# audit transaction + notification. Activations include refunded: boolean.
 # Expiry: expires_at is the provider rental end time when future (days for
 # long-term rentals) and polling continues until then; 20-minute fallback
 # for simulated / no-end-time rentals. Simulated codes auto-deliver after 7s.
@@ -284,23 +324,52 @@ POST /api/numbers/:id/simulate-sms -> { activation } (demo code now; real: poll 
 ### API keys (Bearer)
 
 ```
-GET  /api/api-keys            -> { key, masked, prefix }
-POST /api/api-keys/regenerate -> { key, masked, prefix } (old key stops working)
+GET  /api/api-keys            -> { key|null, masked|null, prefix|null, hasKey }
+POST /api/api-keys/generate   -> creates a key if none (returns existing otherwise)
+POST /api/api-keys/regenerate -> { key, masked, prefix, hasKey: true } (old key stops working)
+POST /api/api-keys/revoke     -> { key: null, masked: null, prefix: null, hasKey: false }
+# New users start with NO key (api_key null) until they generate one.
 ```
 
 ### Referrals (Bearer)
 
 ```
-GET  /api/referrals        -> { code, link, commissionRate: 0.05, stats: { invited, earned }, invited: [] }
+GET  /api/referrals        -> { code, link, commissionRate: 0.05, stats: { invited, earned },
+                                invited: [{ name, date, earned }],
+                                history: [{ friend, purchase, earned, date }] }  (per-purchase records)
 POST /api/referrals/apply  { code } -> { ok: true } (register time only; one code per account)
-# When a referred user buys a number, 5% of the price is credited to the referrer.
+# When a referred user buys a number, 5% of the price is credited to the
+# referrer, a per-purchase history record is stored, and the referrer gets
+# a referral_earned notification.
+```
+
+### Notifications + site config
+
+```
+GET  /api/notifications           (Bearer) -> { notifications: [{ id, type, title, body, href, read, createdAt }], unreadCount }
+POST /api/notifications/:id/read  (Bearer) -> { ok, id, read: true, unreadCount }
+POST /api/notifications/read-all  (Bearer) -> { ok, unreadCount: 0 }
+# Created on code received (respecting notifications.sms, deduped per
+# activation), top-up approved/rejected, referral earned, transfer sent/received.
+GET  /api/site-config             (public) -> { bannerText, supportTelegramUrl|null }
+# From DASHBOARD_BANNER_TEXT (empty = banner hidden) / SUPPORT_TELEGRAM_URL.
 ```
 
 ### Public API (API-key auth: `X-API-Key` header or `?api_key=`)
 
 ```
-GET /api/v1/numbers              -> { numbers: [{ id, service, number, status, code, ... }] }
-GET /api/v1/numbers/:id/sms      -> { id, number, service, status, code }
+GET /api/v1/balance              -> { balance, currency: "USD" }
+GET /api/v1/servers              -> { servers: [defs + available, serviceCount, countryCount] }
+GET /api/v1/services?server=ltr1 -> { server, serverName, available, services, offers }
+                                    (customer prices only — no provider cost/markup/FX/item refs;
+                                     server defaults to all-in-one)
+POST /api/v1/orders              -> 201 { order, orders, chargedTotal, ... } (same body as /api/numbers/buy)
+GET /api/v1/orders/:id           -> { order: { ...activation, status: waiting|received|expired|cancelled, rawStatus } }
+POST /api/v1/orders/:id/cancel   -> { order, balance } (same honest cancel/refund logic)
+GET /api/v1/numbers              -> { numbers: [{ id, service, number, status, code, refunded, ... }] }
+GET /api/v1/numbers/:id/sms      -> { id, number, service, status, rawStatus, code }
+# Rate limit: 60 requests/minute per API key -> 429 with Retry-After and
+# X-RateLimit-Limit/Remaining/Reset headers on every /api/v1 response.
 GET /a/:token                    -> { number, service, status, code } (no auth; per-number shareable link)
 ```
 
@@ -531,7 +600,9 @@ npm run smoke   # backend must be running; full curl-style end-to-end run
 # -> simulate-sms -> cancel/refund -> top-up create+submit+approve -> regenerate key
 # -> public /api/v1 -> /a/:token -> referrals + 5% commission -> change-password
 
-npm run test:provider    # mocked provider + pricing + Phase 1 (scopes/surcharges/combo/multiple/prefix/FX) tests — no real network, no key, no purchases
+npm run test:provider    # mocked provider + pricing + Phase 1 + Phase 2 tests — no real network, no key, no purchases
+npm run test:phase2      # Phase 2 only: wallet methods/history, transfer, API keys + public API + rate limit,
+                         # referrals, notifications, 2FA, sessions, delete, forgot/reset (fake SMTP) — in-memory Mongo
 npm run test:serverless  # serves real HTTP through the Vercel handler (../api/index.ts) against in-memory MongoDB
 npm run verify-provider  # read-only live check against icksms + api.cc (needs keys in .env; never buys)
 ```
@@ -552,7 +623,9 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   that must survive between invocations: activations live in MongoDB, the
   simulated ~7s code delivery is time-based lazy evaluation on read
   (`services/activations.ts` — no timer), and nothing writes to the
-  filesystem. Catalog/FX caches are in-memory per instance (a cold start
+  filesystem. (The public-API rate-limit buckets are in-memory per
+  instance, so the 60/min/key limit is approximate across serverless
+  instances.) Catalog/FX caches are in-memory per instance (a cold start
   simply refetches). CORS allows same-origin requests (Origin host matches the
   request Host), which is what the shared Vercel domain needs.
 - **Vercel dashboard env vars** (Settings → Environment Variables):
@@ -563,6 +636,9 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   `ICKSMS_API_KEY`, `ICKSMS_BASE_URL`,
   `APICC_API_KEY`, `APICC_BASE_URL`, `PRICE_MARKUP_PERCENT`,
   `APICC_CNY_USD_RATE`, `APICC_FX_LIVE`,
+  `WALLET_*_ADDRESS` (receiving addresses), `ADMIN_API_KEY`,
+  `DASHBOARD_BANNER_TEXT`, `SUPPORT_TELEGRAM_URL`, `SMTP_HOST/PORT/USER/PASS/FROM/SECURE`
+  (password-reset email), `TWO_FACTOR_ENCRYPTION_KEY`,
   `FRONTEND_URL` + `BACKEND_PUBLIC_URL` (both = the Vercel app URL). See the
   full table + Atlas Network Access note (`0.0.0.0/0`, since serverless IPs
   change) in the root `README.md` → "Deploy on Vercel".
@@ -591,5 +667,14 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   "I have paid" click only submits the payment for verification — it never
   credits anything on its own. There is no on-chain check or gateway; the
   operator's own check is the verification.
-- **Email:** forgot-password always returns 200 and sends nothing; a real mail
-  provider + reset tokens would be needed for actual password resets.
+- **Email:** forgot-password sends a real reset email only when SMTP is
+  configured (`SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/SMTP_FROM/SMTP_SECURE`
+  in `backend/.env`; minimal built-in SMTP client with STARTTLS/implicit TLS +
+  AUTH LOGIN). Unconfigured -> honest 503, nothing sent, no fake success.
+  Reset tokens are hashed at rest, single-use, 1-hour expiry.
+- **2FA:** TOTP secrets are encrypted at rest (AES-256-GCM). Key from
+  `TWO_FACTOR_ENCRYPTION_KEY` when set, otherwise derived from `JWT_SECRET`
+  (rotating that source breaks stored 2FA secrets — set the dedicated key
+  in production).
+- **Card payments:** listed in wallet methods but unavailable — no payment
+  gateway is connected, and card top-ups are rejected honestly.

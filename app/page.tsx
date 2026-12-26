@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
@@ -26,6 +27,14 @@ const SERVER_ICONS: Record<string, React.ReactNode> = {
 };
 
 export default function Home() {
+  const router = useRouter();
+  // Referral links land on /?ref=CODE — forward to registration with it.
+  useEffect(() => {
+    try {
+      const ref = new URLSearchParams(window.location.search).get("ref");
+      if (ref) router.replace(`/register?ref=${encodeURIComponent(ref)}`);
+    } catch { /* ignore */ }
+  }, [router]);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [demoCode, setDemoCode] = useState("483 920");
   const [catalog, setCatalog] = useState<ApiCatalog | null>(null);

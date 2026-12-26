@@ -66,8 +66,30 @@ export const config = {
   // offered for top-ups at all, so no demo address is ever shown.
   // USDT (TRC20) is the main one; BTC/ETH are optional.
   walletUsdtTrc20Address: process.env.WALLET_USDT_TRC20_ADDRESS || "",
+  walletUsdtBep20Address: process.env.WALLET_USDT_BEP20_ADDRESS || "",
+  walletUsdcBep20Address: process.env.WALLET_USDC_BEP20_ADDRESS || "",
   walletBtcAddress: process.env.WALLET_BTC_ADDRESS || "",
   walletEthAddress: process.env.WALLET_ETH_ADDRESS || "",
+  walletLtcAddress: process.env.WALLET_LTC_ADDRESS || "",
+  walletSolAddress: process.env.WALLET_SOL_ADDRESS || "",
+  // Dashboard banner (empty = hidden) + Telegram support link (empty = null).
+  dashboardBannerText: process.env.DASHBOARD_BANNER_TEXT || "",
+  supportTelegramUrl: process.env.SUPPORT_TELEGRAM_URL || "",
+  // SMTP for password-reset email. All of host/user/pass/from must be set
+  // or forgot-password honestly returns 503 (no fake "email sent").
+  smtpHost: process.env.SMTP_HOST || "",
+  smtpPort: envNumber("SMTP_PORT", 587, (v) => Number.isInteger(v) && v > 0 && v <= 65535),
+  smtpUser: process.env.SMTP_USER || "",
+  smtpPass: process.env.SMTP_PASS || "",
+  smtpFrom: process.env.SMTP_FROM || "",
+  // Implicit TLS (usually port 465). Empty = implicit only when port is 465;
+  // otherwise STARTTLS is used when the server advertises it.
+  smtpSecure: process.env.SMTP_SECURE || "",
+  // Optional dedicated key for encrypting 2FA secrets at rest (AES-256-GCM).
+  // Accepts 64-char hex / base64 32 bytes, or any passphrase (SHA-256 derived).
+  // When unset, the key is derived from JWT_SECRET — rotating JWT_SECRET then
+  // invalidates stored 2FA secrets, so set this in production.
+  twoFactorEncryptionKey: process.env.TWO_FACTOR_ENCRYPTION_KEY || "",
   // Admin key for approving/rejecting top-ups (POST /api/wallet/topup/:id/approve
   // and /reject, header X-Admin-Key). Set a long random value in backend/.env;
   // never share it or put it in chat. Until it is set, no top-up can be approved.

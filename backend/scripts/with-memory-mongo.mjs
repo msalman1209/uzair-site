@@ -70,6 +70,18 @@ try {
         SMS_PROVIDER_AREA_CODE: "simulated",
         // No live FX network in smoke: env rate only.
         APICC_FX_LIVE: "0",
+        // Smoke expects forgot-password 503 (SMTP unconfigured) and BTC
+        // unconfigured — blank these so .env/parent env cannot change that.
+        SMTP_HOST: "",
+        SMTP_USER: "",
+        SMTP_PASS: "",
+        SMTP_FROM: "",
+        WALLET_USDT_BEP20_ADDRESS: "",
+        WALLET_USDC_BEP20_ADDRESS: "",
+        WALLET_BTC_ADDRESS: "",
+        WALLET_ETH_ADDRESS: "",
+        WALLET_LTC_ADDRESS: "",
+        WALLET_SOL_ADDRESS: "",
         ICKSMS_API_KEY: "",
         APICC_API_KEY: "",
       },

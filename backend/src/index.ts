@@ -11,6 +11,8 @@ import apiKeysRoutes from "./routes/apiKeys";
 import referralsRoutes from "./routes/referrals";
 import publicApiRoutes from "./routes/publicApi";
 import providersRoutes from "./routes/providers";
+import notificationsRoutes from "./routes/notifications";
+import siteConfigRoutes from "./routes/siteConfig";
 import { providerStatusPerServer } from "./providers/registry";
 import { requireAuth } from "./middleware/auth";
 
@@ -74,6 +76,8 @@ app.use("/api/catalog", catalogRoutes);
 app.use("/api/numbers", requireAuth, numbersRoutes);
 app.use("/api/api-keys", apiKeysRoutes);
 app.use("/api/referrals", referralsRoutes);
+app.use("/api/notifications", notificationsRoutes);
+app.use("/api/site-config", siteConfigRoutes);
 // Provider routes apply their own auth per endpoint: JWT for /status,
 // X-Admin-Key for the operator-only /admin view.
 app.use("/api/providers", providersRoutes);

@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, getProvidersAdmin, type ApiAdminProvider, type ApiAdminProviders } from "@/lib/api";
+import { ApiError, approveTopup, getPendingTopups, getProvidersAdmin, rejectTopup, type ApiAdminProvider, type ApiAdminProviders, type ApiPendingTopup } from "@/lib/api";
+import { fmt } from "@/lib/format";
 import { useStore } from "@/lib/store";
 
 const SESSION_KEY = "uzair-site-admin-key";
@@ -55,6 +56,9 @@ export default function ProvidersPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
+  const [pending, setPending] = useState<ApiPendingTopup[] | null>(null);
+  const [pendingError, setPendingError] = useState("");
+  const [actingId, setActingId] = useState("");
 
   const loadProviders = useCallback(async (adminKey: string, fromStoredKey = false) => {
     setLoading(true);
@@ -68,6 +72,15 @@ export default function ProvidersPage() {
       }
       setData(result);
       setAdminKeyInput("");
+      // Pending top-up queue under the same admin-key gate.
+      try {
+        const queue = await getPendingTopups(adminKey);
+        setPending(queue.pending);
+        setPendingError("");
+      } catch (queueError) {
+        setPending(null);
+        setPendingError(queueError instanceof Error ? queueError.message : "Could not load pending top-ups.");
+      }
     } catch (e) {
       setData(null);
       if (e instanceof ApiError && e.status === 401) {
@@ -126,8 +139,29 @@ export default function ProvidersPage() {
       /* ignore */
     }
     setData(null);
+    setPending(null);
+    setPendingError("");
     setAdminKeyInput("");
     setError("");
+  };
+
+  const actOnTopup = async (id: string, action: "approve" | "reject") => {
+    let storedKey = "";
+    try { storedKey = sessionStorage.getItem(SESSION_KEY) || ""; } catch { storedKey = ""; }
+    if (!storedKey) { lock(); return; }
+    if (!confirm(action === "approve"
+      ? "Approve this top-up? The user's balance will be credited."
+      : "Reject this top-up? The user will not be credited.")) return;
+    setActingId(id);
+    try {
+      if (action === "approve") await approveTopup(storedKey, id);
+      else await rejectTopup(storedKey, id);
+      const queue = await getPendingTopups(storedKey);
+      setPending(queue.pending);
+      setPendingError("");
+    } catch (e) {
+      setPendingError(e instanceof Error ? e.message : "Could not update that top-up.");
+    } finally { setActingId(""); }
   };
 
   const refresh = async () => {
@@ -330,6 +364,47 @@ export default function ProvidersPage() {
               </div>
             </section>
           )}
+
+          <section className="card overflow-hidden" aria-label="Pending top-ups">
+            <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
+              <h2 className="section-title">Pending top-ups</h2>
+              <p className="mt-1 text-sm text-slate-500">Deposits users submitted for verification. Approve only after the payment actually arrived.</p>
+            </div>
+            {pendingError ? (
+              <p className="input-error m-5">{pendingError}</p>
+            ) : pending === null ? (
+              <p className="px-5 py-6 text-sm text-slate-500">Loading pending top-ups…</p>
+            ) : pending.length === 0 ? (
+              <p className="px-5 py-6 text-sm text-slate-500">No pending top-ups — the queue is clear.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-sm">
+                  <thead><tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
+                    <th className="px-5 py-3 font-semibold">User</th><th className="px-5 py-3 font-semibold">Method</th>
+                    <th className="px-5 py-3 font-semibold">Amount</th><th className="px-5 py-3 font-semibold">Tx reference</th>
+                    <th className="px-5 py-3 font-semibold">Created</th><th className="px-5 py-3 font-semibold">Actions</th>
+                  </tr></thead>
+                  <tbody>
+                    {pending.map((t) => (
+                      <tr key={t.id} className="border-b border-slate-50 last:border-0">
+                        <td className="px-5 py-3 font-medium text-slate-900">{t.userEmail}</td>
+                        <td className="px-5 py-3 text-slate-600">{t.methodLabel}</td>
+                        <td className="px-5 py-3 font-bold text-slate-900">{fmt(t.amount)}</td>
+                        <td className="max-w-40 truncate px-5 py-3 font-mono text-xs text-slate-500">{t.txRef || "—"}</td>
+                        <td className="px-5 py-3 text-slate-500">{new Date(t.createdAt).toLocaleString()}</td>
+                        <td className="px-5 py-3">
+                          <span className="flex gap-2">
+                            <button disabled={actingId === t.id} onClick={() => void actOnTopup(t.id, "approve")} className="btn-success !px-3 !py-1.5 disabled:opacity-50">{actingId === t.id ? "…" : "Approve"}</button>
+                            <button disabled={actingId === t.id} onClick={() => void actOnTopup(t.id, "reject")} className="btn-danger-outline !px-3 !py-1.5 disabled:opacity-50">Reject</button>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
 
           <section className="card p-5 sm:p-6">
             <h2 className="section-title">Server mapping</h2>

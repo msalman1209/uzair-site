@@ -62,3 +62,44 @@ body { @apply bg-white font-sans text-slate-900 antialiased; font-feature-settin
   .scroll-slim::-webkit-scrollbar-thumb { @apply rounded-full bg-slate-300; }
   .scroll-slim::-webkit-scrollbar-track { background: transparent; }
 }
+
+/* ---- Dark theme (html.dark, toggled in header, persisted) ----
+   CSS-variable-driven overrides so dashboard/buy/sidebar/cards/inputs/
+   tables stay readable without rewriting every utility class. */
+:root { --surface:#ffffff; --surface-muted:#f8fafc; --border:#e2e8f0; --text:#0f172a; --muted:#64748b; --canvas:#f5f6f8; }
+html.dark { --surface:#0f172a; --surface-muted:#1e293b; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; --canvas:#020617; color-scheme: dark; }
+html.dark body { background: var(--canvas); color: var(--text); }
+html.dark .bg-canvas { background-color: var(--canvas) !important; }
+html.dark .card { background: var(--surface); border-color: var(--border); color: var(--text); }
+html.dark .page-title, html.dark .section-title { color: var(--text); }
+html.dark .page-sub { color: var(--muted); }
+html.dark .label { color: #cbd5e1; }
+html.dark .input { background: #1e293b; border-color: #475569; color: var(--text); }
+html.dark .input::placeholder { color: #64748b; }
+html.dark .btn-outline { background: #1e293b; border-color: #475569; color: #e2e8f0; }
+html.dark .btn-outline:hover { background: #334155; border-color: #64748b; }
+html.dark .btn-ghost { color: #cbd5e1; }
+html.dark .btn-ghost:hover { background: #1e293b; color: #fff; }
+html.dark .btn-danger-outline { background: #1e293b; border-color: #7f1d1d; color: #fca5a5; }
+html.dark .badge-slate { background: #334155; color: #cbd5e1; }
+html.dark .badge-emerald { background: rgba(6,78,59,.5); color: #6ee7b7; }
+html.dark .badge-amber { background: rgba(120,53,15,.5); color: #fcd34d; }
+html.dark .badge-red { background: rgba(127,29,29,.5); color: #fca5a5; }
+html.dark .badge-indigo { background: rgba(49,46,129,.6); color: #a5b4fc; }
+html.dark .input-error { background: rgba(127,29,29,.35); color: #fca5a5; }
+/* Utility surfaces used across dashboard/buy pages */
+html.dark .bg-white { background-color: var(--surface) !important; }
+html.dark .bg-slate-50, html.dark .bg-slate-50\/60 { background-color: var(--surface-muted) !important; }
+html.dark .bg-slate-100 { background-color: #1e293b !important; }
+html.dark .text-slate-900 { color: var(--text) !important; }
+html.dark .text-slate-700, html.dark .text-slate-600 { color: #cbd5e1 !important; }
+html.dark .text-slate-500 { color: var(--muted) !important; }
+html.dark .text-slate-400 { color: #7c8da6 !important; }
+html.dark .border-slate-200, html.dark .border-slate-200\/80, html.dark .border-slate-100, html.dark .border-slate-300 { border-color: var(--border) !important; }
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]), html.dark .divide-slate-50 > :not([hidden]) ~ :not([hidden]) { border-color: var(--border) !important; }
+html.dark table thead tr { border-color: var(--border) !important; }
+html.dark tbody tr { border-color: #1e293b !important; }
+html.dark .hover\:bg-slate-50:hover, html.dark .hover\:bg-slate-50\/60:hover { background-color: #1e293b !important; }
+html.dark .hover\:bg-slate-200:hover { background-color: #334155 !important; }
+html.dark header { background-color: rgba(2,6,23,.88) !important; border-color: var(--border) !important; }
+html.dark .scroll-slim { scrollbar-color: #475569 transparent; }

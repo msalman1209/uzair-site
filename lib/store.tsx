@@ -12,10 +12,16 @@ export interface Activation {
   server: string; serverName: string;
   number: string; price: number; status: "listening" | "received" | "expired" | "cancelled";
   code: string | null; createdAt: number; expiresAt: number; apiLink: string; refundable: boolean;
+  refunded: boolean;
 }
-export interface Tx { id: string; type: "topup" | "purchase" | "refund" | "referral"; amount: number; desc: string; date: number; }
-export interface User { name: string; email: string; }
+export interface Tx { id: string; type: "topup" | "purchase" | "refund" | "referral" | "transfer" | string; amount: number; desc: string; detail?: string; status?: string; date: number; }
+export interface NotificationPrefs { email: boolean; sms: boolean; lowBalance: boolean; }
+export interface User { name: string; email: string; notifications: NotificationPrefs; twoFactorEnabled: boolean; }
 export interface Referral { name: string; date: string; earned: number; }
+export interface ReferralHistory { friend: string; purchase: number; earned: number; date: string; }
+export type Topup = api.ApiTopup;
+export type NotificationItem = api.ApiNotification;
+export const DEFAULT_NOTIFICATIONS: NotificationPrefs = { email: true, sms: true, lowBalance: false };
 
 /** Expanded buy input (Phase 1). The contract fields are sent to
  *  POST /api/numbers/buy; the display/demo helper fields never leave
@@ -53,12 +59,20 @@ export interface BuyResult {
 
 interface Store {
   user: User | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, code?: string) => Promise<void>;
   register: (name: string, email: string, password: string, referralCode?: string) => Promise<void>;
   logout: () => void;
   updateUser: (u: User) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  forgotPassword: (email: string) => Promise<void>;
+  forgotPassword: (email: string) => Promise<string>;
+  resetPassword: (token: string, newPassword: string) => Promise<string>;
+  updateNotifications: (n: NotificationPrefs) => Promise<void>;
+  setup2fa: (password: string) => Promise<{ secret: string; otpauthUrl: string }>;
+  verify2fa: (code: string) => Promise<void>;
+  disable2fa: (password: string, code: string) => Promise<void>;
+  signOutEverywhere: () => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
+  transferNumber: (input: { activationId?: string; phoneNumber?: string; email: string }) => Promise<void>;
   balance: number;
   topUp: (amount: number, method: string, txRef?: string) => Promise<void>;
   activations: Activation[];
@@ -71,10 +85,30 @@ interface Store {
   cancelActivation: (id: string) => Promise<void>;
   simulateSms: (id: string) => Promise<void>;
   transactions: Tx[];
-  apiKey: string;
+  walletHistory: Tx[];
+  topups: Topup[];
+  apiKey: string | null;
+  apiKeyMasked: string | null;
+  hasApiKey: boolean;
+  generateKey: () => Promise<void>;
   regenerateKey: () => Promise<void>;
+  revokeKey: () => Promise<void>;
   referralCode: string;
+  referralLink: string;
+  referralStats: { invited: number; earned: number };
+  referralHistory: ReferralHistory[];
+  commissionRate: number;
   referrals: Referral[];
+  notifications: NotificationItem[];
+  unreadCount: number;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  siteConfig: api.ApiSiteConfig | null;
+  soundEnabled: boolean;
+  setSoundEnabled: (v: boolean) => void;
+  theme: "light" | "dark";
+  setTheme: (t: "light" | "dark") => void;
+  toggleTheme: () => void;
   notify: string | null; setNotify: (s: string | null) => void;
   /** True when the Node.js backend answered /api/health and is the data source. */
   backendMode: boolean;
@@ -107,17 +141,23 @@ function load<T>(fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try { const raw = localStorage.getItem(KEY); if (!raw) return fallback; return { ...fallback, ...JSON.parse(raw) }; } catch { return fallback; }
 }
-const initial = { user: null as User | null, balance: 0, activations: [] as Activation[], transactions: [] as Tx[], apiKey: randomKey(), referralCode: "MUHAMMAD25" };
+const initial = { user: null as User | null, balance: 0, activations: [] as Activation[], transactions: [] as Tx[], apiKey: randomKey() as string | null, referralCode: "MUHAMMAD25" };
 const DEMO_REFERRALS: Referral[] = [
   { name: "ahmed.k@example.com", date: "Nov 28, 2026", earned: 1.25 },
   { name: "sara.m@example.com", date: "Nov 20, 2026", earned: 0.80 },
   { name: "usman.r@example.com", date: "Nov 12, 2026", earned: 2.10 },
 ];
 
+const toUser = (u: api.ApiUser): User => ({
+  name: u.name, email: u.email,
+  notifications: { ...DEFAULT_NOTIFICATIONS, ...(u.notifications ?? {}) },
+  twoFactorEnabled: !!u.twoFactorEnabled,
+});
 const toActivation = (a: api.ApiActivation): Activation => ({
   id: a.id, service: a.service, country: a.country, countryCode: a.countryCode,
   server: a.server, serverName: a.serverName || serverById(a.server).name, number: a.number, price: a.price,
   status: a.status, code: a.code, createdAt: a.createdAt, expiresAt: a.expiresAt, apiLink: a.apiLink, refundable: a.refundable,
+  refunded: !!a.refunded,
 });
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
@@ -126,32 +166,101 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<typeof initial>(initial);
   const [loaded, setLoaded] = useState(false);
   // --- Backend state: source of truth when the backend is reachable. ---
-  const [server, setServer] = useState<{
-    user: User | null; balance: number; activations: Activation[]; transactions: Tx[];
-    apiKey: string; referralCode: string; referrals: Referral[];
-  }>({ user: null, balance: 0, activations: [], transactions: [], apiKey: "", referralCode: "", referrals: [] });
+  const emptyServer = {
+    user: null as User | null, balance: 0, activations: [] as Activation[], transactions: [] as Tx[],
+    topups: [] as Topup[], apiKey: null as string | null, apiKeyMasked: null as string | null, hasApiKey: false,
+    referralCode: "", referralLink: "", referralStats: { invited: 0, earned: 0 },
+    referralHistory: [] as ReferralHistory[], commissionRate: 0.05, referrals: [] as Referral[],
+    notifications: [] as NotificationItem[], unreadCount: 0,
+  };
+  const [server, setServer] = useState(emptyServer);
   const [mode, setMode] = useState<"checking" | "backend" | "demo" | "offline">("checking");
   const [retrying, setRetrying] = useState(false);
   const [notify, setNotify] = useState<string | null>(null);
+  const [siteConfig, setSiteConfig] = useState<api.ApiSiteConfig | null>(null);
+  const [theme, setThemeState] = useState<"light" | "dark">("light");
+  const [soundEnabled, setSoundEnabledState] = useState(true);
+  const soundRef = useRef(true);
+  const prevStatusRef = useRef<Map<string, string>>(new Map());
+
+  // Theme + sound preferences persist locally (independent of account).
+  useEffect(() => {
+    try {
+      const t = localStorage.getItem("uzair-theme");
+      const dark = t === "dark" || (!t && document.documentElement.classList.contains("dark"));
+      setThemeState(dark ? "dark" : "light");
+      document.documentElement.classList.toggle("dark", dark);
+      const snd = localStorage.getItem("uzair-code-sound");
+      const enabled = snd !== "off";
+      setSoundEnabledState(enabled); soundRef.current = enabled;
+    } catch { /* storage unavailable */ }
+  }, []);
+  const setTheme = useCallback((t: "light" | "dark") => {
+    setThemeState(t);
+    try { localStorage.setItem("uzair-theme", t); } catch { /* ignore */ }
+    document.documentElement.classList.toggle("dark", t === "dark");
+  }, []);
+  const setSoundEnabled = useCallback((v: boolean) => {
+    setSoundEnabledState(v); soundRef.current = v;
+    try { localStorage.setItem("uzair-code-sound", v ? "on" : "off"); } catch { /* ignore */ }
+  }, []);
+  const beep = useCallback(() => {
+    if (!soundRef.current || typeof window === "undefined") return;
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator(); const gain = ctx.createGain();
+      osc.type = "sine"; osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.4);
+      osc.onended = () => { void ctx.close().catch(() => {}); };
+    } catch { /* audio blocked until user interaction — stay silent */ }
+  }, []);
+  const noteTransitions = useCallback((acts: Activation[]) => {
+    let received = false;
+    for (const a of acts) {
+      if (prevStatusRef.current.get(a.id) === "listening" && a.status === "received") received = true;
+      prevStatusRef.current.set(a.id, a.status);
+    }
+    if (received) beep();
+  }, [beep]);
 
   const refreshBackend = async () => {
     const token = api.getToken();
     if (!token) { setServer(s => ({ ...s, user: null })); return; }
     try {
-      const [meRes, walletRes, numbersRes, keyRes, refRes] = await Promise.all([
-        api.me(), api.getWallet(), api.listNumbers(), api.getApiKey(), api.getReferrals(),
+      // Core session data must succeed; optional panels (API key may be
+      // absent, referrals/notifications) must never fail the session.
+      const [meRes, walletRes, numbersRes] = await Promise.all([api.me(), api.getWallet(), api.listNumbers()]);
+      const [keyRes, refRes, notifRes, cfgRes] = await Promise.allSettled([
+        api.getApiKey(), api.getReferrals(), api.getNotifications(), api.getSiteConfig(),
       ]);
-      setServer({
-        user: { name: meRes.user.name, email: meRes.user.email },
+      const acts = numbersRes.activations.map(toActivation);
+      noteTransitions(acts);
+      if (cfgRes.status === "fulfilled") setSiteConfig(cfgRes.value);
+      setServer(prev => ({
+        user: toUser(meRes.user),
         balance: walletRes.balance,
-        activations: numbersRes.activations.map(toActivation),
-        transactions: walletRes.transactions,
-        apiKey: keyRes.key,
-        referralCode: refRes.code,
-        referrals: refRes.invited,
-      });
+        activations: acts,
+        transactions: walletRes.history ?? walletRes.transactions ?? [],
+        topups: walletRes.topups ?? [],
+        apiKey: keyRes.status === "fulfilled" ? keyRes.value.key : prev.apiKey,
+        apiKeyMasked: keyRes.status === "fulfilled" ? keyRes.value.masked : prev.apiKeyMasked,
+        hasApiKey: keyRes.status === "fulfilled" ? !!keyRes.value.hasKey : prev.hasApiKey,
+        referralCode: refRes.status === "fulfilled" ? refRes.value.code : prev.referralCode,
+        referralLink: refRes.status === "fulfilled" ? (refRes.value.link ?? "") : prev.referralLink,
+        referralStats: refRes.status === "fulfilled" ? refRes.value.stats : prev.referralStats,
+        referralHistory: refRes.status === "fulfilled" ? (refRes.value.history ?? []) : prev.referralHistory,
+        commissionRate: refRes.status === "fulfilled" ? refRes.value.commissionRate : prev.commissionRate,
+        referrals: refRes.status === "fulfilled" ? refRes.value.invited : prev.referrals,
+        notifications: notifRes.status === "fulfilled" ? notifRes.value.notifications : prev.notifications,
+        unreadCount: notifRes.status === "fulfilled" ? notifRes.value.unreadCount : prev.unreadCount,
+      }));
     } catch (e) {
-      // Token expired/invalid -> drop the session; anything else leaves state as-is.
       if (e instanceof api.ApiError && e.status === 401) {
         api.setToken(null);
         setServer(s => ({ ...s, user: null }));
@@ -177,7 +286,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       clearDemoState();
       setLoaded(false);
       setState(initial);
-      setServer({ user: null, balance: 0, activations: [], transactions: [], apiKey: "", referralCode: "", referrals: [] });
+      setServer(emptyServer);
       setMode("offline");
     };
     try {
@@ -189,6 +298,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setLoaded(false);
         setState(initial);
         setMode("backend");
+        api.getSiteConfig().then(setSiteConfig).catch(() => {});
         if (api.getToken()) await refreshRef.current();
       } else if (DEMO_MODE_ENABLED) {
         goDemo();
@@ -215,16 +325,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const t = setInterval(() => {
       setState(prev => {
         let changed = false;
+        let gotCode = false;
         const activations = prev.activations.map(a => {
-          if (a.status === "listening" && Date.now() - a.createdAt > 7000) { changed = true; return { ...a, status: "received" as const, code: randomCode() }; }
+          if (a.status === "listening" && Date.now() - a.createdAt > 7000) { changed = true; gotCode = true; return { ...a, status: "received" as const, code: randomCode() }; }
           if (a.status === "listening" && Date.now() > a.expiresAt) { changed = true; return { ...a, status: "expired" as const }; }
           return a;
         });
+        if (gotCode) setTimeout(() => beep(), 0);
         return changed ? { ...prev, activations } : prev;
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [mode]);
+  }, [mode, beep]);
 
   // Backend mode only: poll while any activation is listening, so codes
   // delivered server-side (~7s after purchase) show up within seconds.
@@ -245,9 +357,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const value: Store = useMemo(() => {
     // ---- Demo-mode implementations (NEXT_PUBLIC_DEMO_MODE=1 only) ----
     const demoLogin = (email: string) =>
-      setState(p => ({ ...p, user: { name: email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()), email } }));
+      setState(p => ({ ...p, user: { name: email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()), email, notifications: { ...DEFAULT_NOTIFICATIONS }, twoFactorEnabled: false } }));
     const demoTopUp = (amount: number, method: string) =>
-      setState(p => ({ ...p, balance: +(p.balance + amount).toFixed(2), transactions: [{ id: `tx-${Date.now()}`, type: "topup", amount, desc: `Top-up via ${method}`, date: Date.now() }, ...p.transactions] }));
+      setState(p => ({ ...p, balance: +(p.balance + amount).toFixed(2), transactions: [{ id: `tx-${Date.now()}`, type: "topup", amount, desc: `Top-up via ${method}`, detail: "Demo top-up (simulated)", status: "completed", date: Date.now() }, ...p.transactions] }));
     const demoBuy = (a: BuyInput): BuyResult | null => {
       const total = Math.round(a.expectedTotal * 100) / 100;
       if (state.balance < total) return null;
@@ -263,8 +375,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // Simulated numbers expire in 20 minutes; real rental validity
         // comes from the backend activation, never invented here.
         expiresAt: now + 20 * 60 * 1000,
-        apiLink: `https://nextpva-demo.com/a/${Math.random().toString(36).slice(2, 10)}`,
-        refundable: a.refundable ?? false,
+        apiLink: `${typeof window !== "undefined" ? window.location.origin : ""}/api/v1/orders/demo-${Math.random().toString(36).slice(2, 10)}`,
+        refundable: a.refundable ?? false, refunded: false,
       });
       let activations: Activation[] = [];
       let requested = quantity;
@@ -291,7 +403,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...p,
         balance: +(p.balance - total).toFixed(2),
         activations: [...activations, ...p.activations],
-        transactions: [{ id: `tx-${now}`, type: "purchase", amount: -total, desc: label, date: now }, ...p.transactions],
+        transactions: [{ id: `tx-${now}`, type: "purchase", amount: -total, desc: label, status: "completed", date: now }, ...p.transactions],
       }));
       return { activations, chargedTotal: total, requestedQuantity: requested, fulfilledQuantity: activations.length, partialFailure: null };
     };
@@ -303,10 +415,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     return {
       user: backendMode ? server.user : demoMode ? state.user : null,
-      login: async (email, password) => {
+      login: async (email, password, code) => {
         requireBackendOrDemo();
         if (backendMode) {
-          const res = await api.login({ email, password });
+          const res = await api.login({ email, password, code: code || undefined });
           api.setToken(res.token);
           await refreshRef.current();
         } else {
@@ -322,20 +434,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           await refreshRef.current();
         } else {
           demoLogin(email);
-          setState(p => ({ ...p, user: { name, email } }));
+          setState(p => ({ ...p, user: { name, email, notifications: { ...DEFAULT_NOTIFICATIONS }, twoFactorEnabled: false } }));
         }
       },
       logout: () => {
         api.setToken(null);
         try { localStorage.removeItem(TOKEN_KEY); } catch {}
         if (!DEMO_MODE_ENABLED) clearDemoState();
-        setServer(s => ({ ...s, user: null, activations: [], transactions: [], balance: 0, apiKey: "", referralCode: "", referrals: [] }));
+        setServer(emptyServer); prevStatusRef.current.clear();
         setState(p => ({ ...p, user: null }));
       },
       updateUser: async (u) => {
         requireBackendOrDemo();
         if (backendMode) {
-          await api.updateMe({ name: u.name, email: u.email });
+          await api.updateMe({ name: u.name });
           await refreshRef.current();
         } else {
           setState(p => ({ ...p, user: u }));
@@ -343,12 +455,55 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       changePassword: async (currentPassword, newPassword) => {
         requireBackendOrDemo();
-        if (backendMode) await api.changePassword({ currentPassword, newPassword });
+        if (backendMode) { const r = await api.changePassword({ currentPassword, newPassword }); if (r.token) api.setToken(r.token); }
         // Demo mode has no stored password to check — the page just confirms.
       },
       forgotPassword: async (email) => {
         requireBackendOrDemo();
-        if (backendMode) await api.forgotPassword(email);
+        if (backendMode) { const r = await api.forgotPassword(email); return r.message; }
+        return "Demo mode — no email is sent. Password reset is simulated only.";
+      },
+      resetPassword: async (token, newPassword) => {
+        if (!backendMode) throw new api.ApiError(0, demoMode ? "Password reset is not available in demo mode." : OFFLINE_MESSAGE);
+        const r = await api.resetPassword({ token, newPassword });
+        return r.message;
+      },
+      updateNotifications: async (n) => {
+        requireBackendOrDemo();
+        if (backendMode) { await api.updateMe({ notifications: n }); await refreshRef.current(); }
+        else setState(p => (p.user ? { ...p, user: { ...p.user, notifications: n } } : p));
+      },
+      setup2fa: async (password) => {
+        if (!backendMode) throw new api.ApiError(0, demoMode ? "Two-factor authentication is not available in demo mode." : OFFLINE_MESSAGE);
+        return api.setup2fa(password);
+      },
+      verify2fa: async (code) => {
+        if (!backendMode) throw new api.ApiError(0, demoMode ? "Two-factor authentication is not available in demo mode." : OFFLINE_MESSAGE);
+        await api.verify2fa(code); await refreshRef.current();
+      },
+      disable2fa: async (password, code) => {
+        if (!backendMode) throw new api.ApiError(0, demoMode ? "Two-factor authentication is not available in demo mode." : OFFLINE_MESSAGE);
+        await api.disable2fa({ password, code }); await refreshRef.current();
+      },
+      signOutEverywhere: async () => {
+        if (!backendMode) throw new api.ApiError(0, demoMode ? "Sessions are not available in demo mode." : OFFLINE_MESSAGE);
+        await api.signOutEverywhere();
+      },
+      deleteAccount: async (password) => {
+        if (!backendMode) throw new api.ApiError(0, demoMode ? "Account deletion is not available in demo mode." : OFFLINE_MESSAGE);
+        await api.deleteAccount({ password, confirm: "DELETE" });
+      },
+      transferNumber: async (input) => {
+        requireBackendOrDemo();
+        if (backendMode) { await api.transferNumber(input); await refreshRef.current(); }
+        else {
+          setState(p => {
+            const act = p.activations.find(x => x.id === input.activationId || x.number === input.phoneNumber);
+            if (!act) return p;
+            return { ...p, activations: p.activations.filter(x => x.id !== act.id),
+              transactions: [{ id: `tx-${Date.now()}`, type: "transfer", amount: 0, desc: `Transferred ${act.number} to ${input.email}`, detail: "Demo transfer (simulated)", status: "completed", date: Date.now() }, ...p.transactions] };
+          });
+        }
       },
       balance: backendMode ? server.balance : demoMode ? state.balance : 0,
       topUp: async (amount, method, txRef) => {
@@ -418,7 +573,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setState(p => {
             const act = p.activations.find(x => x.id === id);
             if (!act || act.code || act.status !== "listening") return p;
-            return { ...p, balance: +(p.balance + act.price).toFixed(2), activations: p.activations.map(x => x.id === id ? { ...x, status: "cancelled" as const } : x), transactions: [{ id: `tx-${Date.now()}`, type: "refund", amount: act.price, desc: `Refund — ${act.service} number cancelled`, date: Date.now() }, ...p.transactions] };
+            return { ...p, balance: +(p.balance + act.price).toFixed(2), activations: p.activations.map(x => x.id === id ? { ...x, status: "cancelled" as const, refunded: true } : x), transactions: [{ id: `tx-${Date.now()}`, type: "refund", amount: act.price, desc: `Refund — ${act.service} number cancelled`, status: "completed", date: Date.now() }, ...p.transactions] };
           });
         }
       },
@@ -432,18 +587,47 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       },
       transactions: backendMode ? server.transactions : demoMode ? state.transactions : [],
-      apiKey: backendMode ? server.apiKey : demoMode ? state.apiKey : "",
+      walletHistory: backendMode ? server.transactions : demoMode ? state.transactions : [],
+      topups: backendMode ? server.topups : [],
+      apiKey: backendMode ? server.apiKey : demoMode ? state.apiKey : null,
+      apiKeyMasked: backendMode ? server.apiKeyMasked : demoMode && state.apiKey ? state.apiKey.slice(0, 8) + "••••••••" + state.apiKey.slice(-4) : null,
+      hasApiKey: backendMode ? server.hasApiKey : demoMode ? !!state.apiKey : false,
+      generateKey: async () => {
+        requireBackendOrDemo();
+        if (backendMode) { const r = await api.generateApiKey(); setServer(s => ({ ...s, apiKey: r.key, apiKeyMasked: r.masked, hasApiKey: !!r.hasKey })); }
+        else setState(p => ({ ...p, apiKey: randomKey() }));
+      },
       regenerateKey: async () => {
         requireBackendOrDemo();
-        if (backendMode) {
-          const res = await api.regenerateApiKey();
-          setServer(s => ({ ...s, apiKey: res.key }));
-        } else {
-          setState(p => ({ ...p, apiKey: randomKey() }));
-        }
+        if (backendMode) { const r = await api.regenerateApiKey(); setServer(s => ({ ...s, apiKey: r.key, apiKeyMasked: r.masked, hasApiKey: !!r.hasKey })); }
+        else setState(p => ({ ...p, apiKey: randomKey() }));
+      },
+      revokeKey: async () => {
+        requireBackendOrDemo();
+        if (backendMode) { const r = await api.revokeApiKey(); setServer(s => ({ ...s, apiKey: r.key, apiKeyMasked: r.masked, hasApiKey: !!r.hasKey })); }
+        else setState(p => ({ ...p, apiKey: null }));
       },
       referralCode: backendMode ? server.referralCode : demoMode ? state.referralCode : "",
+      referralLink: backendMode ? server.referralLink : "",
+      referralStats: backendMode ? server.referralStats : demoMode ? { invited: DEMO_REFERRALS.length, earned: +DEMO_REFERRALS.reduce((a, r) => a + r.earned, 0).toFixed(2) } : { invited: 0, earned: 0 },
+      referralHistory: backendMode ? server.referralHistory : demoMode ? DEMO_REFERRALS.map(r => ({ friend: r.name, purchase: +(r.earned / 0.05).toFixed(2), earned: r.earned, date: r.date })) : [],
+      commissionRate: backendMode ? server.commissionRate : 0.05,
       referrals: backendMode ? server.referrals : demoMode ? DEMO_REFERRALS : [],
+      notifications: backendMode ? server.notifications : [],
+      unreadCount: backendMode ? server.unreadCount : 0,
+      markNotificationRead: async (id) => {
+        if (!backendMode) return;
+        setServer(s => ({ ...s, notifications: s.notifications.map(n => n.id === id ? { ...n, read: true } : n), unreadCount: Math.max(0, s.unreadCount - (s.notifications.find(n => n.id === id && !n.read) ? 1 : 0)) }));
+        try { await api.markNotificationRead(id); } catch { await refreshRef.current(); }
+      },
+      markAllNotificationsRead: async () => {
+        if (!backendMode) return;
+        setServer(s => ({ ...s, notifications: s.notifications.map(n => ({ ...n, read: true })), unreadCount: 0 }));
+        try { await api.markAllNotificationsRead(); } catch { await refreshRef.current(); }
+      },
+      siteConfig,
+      soundEnabled, setSoundEnabled,
+      theme, setTheme, toggleTheme: () => setTheme(theme === "dark" ? "light" : "dark"),
       notify, setNotify,
       backendMode,
       demoMode,
@@ -452,7 +636,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       retryBackend,
       ready,
     };
-  }, [state, server, notify, backendMode, demoMode, offline, retrying, retryBackend, ready]);
+  }, [state, server, notify, backendMode, demoMode, offline, retrying, retryBackend, ready, siteConfig, soundEnabled, setSoundEnabled, theme, setTheme]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
