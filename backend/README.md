@@ -155,15 +155,18 @@ GET  /api/wallet/methods            -> { methods: [all 8: USDT_TRC20, USDT_BEP20
                                          each { id, label, asset, network, note, minAmount, eta,
                                                 address|null, configured, available, unavailableReason|null } }
 POST /api/wallet/topup              { amount, method }
-                                    -> 201 { id, amount, method, methodLabel, address, status: "pending", ... }
+                                    -> 201 { id, amount, method, methodLabel, address, status: "pending",
+                                             exactAmount, autoDetect, expiresAt, note }
                                        (configured crypto only; card rejected — not set up yet;
                                         minimums USDT/USDC $1, LTC/SOL $2, BTC/ETH $5)
-POST /api/wallet/topup/:id/confirm  { txRef? } -> { id, status: "pending", ... } — user submits "I have paid"; NOTHING is credited
+POST /api/wallet/topup/:id/confirm  { txRef? } -> user submits "I have paid"; for auto-detect
+                                       invoices this triggers an immediate chain check
 POST /api/wallet/topup/:id/approve  (X-Admin-Key) -> { id, status: "confirmed", amount, balance } — operator verified the payment
 POST /api/wallet/topup/:id/reject   (X-Admin-Key) -> { id, status: "rejected", amount }
-GET  /api/wallet/topups/pending     (X-Admin-Key) -> { pending: [{ id, amount, method, methodLabel, status, txRef, userEmail, ... }] }
-# Approve/reject also create a user notification (topup_approved / topup_rejected).
-GET  /api/wallet/topup/:id          -> top-up status
+GET  /api/wallet/topups/pending     (X-Admin-Key) -> manual queue: pending + detected + expired
+POST /api/wallet/check-payments     (X-Admin-Key) -> force one auto-detection pass (cron ping)
+# Credit/reject also create a user notification (topup_approved / topup_rejected).
+GET  /api/wallet/topup/:id          -> top-up status (also drives auto-detection)
 ```
 
 Set the receiving addresses in `backend/.env` (`WALLET_USDT_TRC20_ADDRESS`,
@@ -172,6 +175,19 @@ Set the receiving addresses in `backend/.env` (`WALLET_USDT_TRC20_ADDRESS`,
 key (`ADMIN_API_KEY`). All 8 methods are listed; a crypto method is available only
 when its address is set (otherwise `address: null` + honest reason — never a demo
 address). Card is listed unavailable: card payments are not set up yet (no gateway).
+
+**Automatic detection (USDT TRC20, USDT/USDC BEP20):** the invoice shows a
+unique exact amount (e.g. $10 → send 10.0037 USDT) to your own wallet; the
+watcher (`src/services/topupWatcher.ts`) polls TronGrid (optional
+`TRONGRID_API_KEY`) / public BSC RPC (`BSC_RPC_URL`, credit after
+`BEP20_CONFIRMATIONS` blocks) and credits the requested USD amount once the
+transfer confirms. Exact-amount + tx-hash uniqueness make double-credit
+impossible; wrong amount, late payment (after `TOPUP_EXPIRY_MINUTES`,
+default 120) or manual methods stay in the admin queue. The interval
+watcher runs in the standalone backend; on Vercel serverless, wallet-page
+polling triggers throttled checks and a cron should POST
+`/api/wallet/check-payments` (X-Admin-Key) every minute. `TOPUP_AUTO_DETECT=0`
+disables auto-credit entirely.
 
 ### Catalog
 

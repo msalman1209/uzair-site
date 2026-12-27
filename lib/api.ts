@@ -86,6 +86,13 @@ export interface ApiTopup {
   id: string; amount: number; method: string; methodLabel: string;
   address: string; status: string; txRef: string | null;
   createdAt: number | string; confirmedAt: number | string | null;
+  /** Unique exact crypto amount to send ("10.0037"), auto-detect only. */
+  exactAmount: string | null;
+  autoDetect: boolean;
+  expiresAt: number | null;
+  txHash: string | null;
+  detectedAt: number | null;
+  confirmations: number | null;
 }
 export interface ApiWallet {
   balance: number; transactions: ApiTx[]; topups: ApiTopup[]; history: ApiTx[];
@@ -94,11 +101,15 @@ export interface ApiTopupMethod {
   id: string; label: string; asset: string; network: string; note: string;
   minAmount: number; eta: string; address: string; configured: boolean;
   available: boolean; unavailableReason: string | null;
+  /** Payments auto-detected on-chain and credited without approval. */
+  autoDetect: boolean;
 }
 export interface ApiPendingTopup {
   id: string; amount: number; method: string; methodLabel: string;
   address: string; txRef: string | null; userEmail: string;
   createdAt: number | string; status: string;
+  exactAmount: string | null; autoDetect: boolean;
+  expiresAt: number | null; txHash: string | null;
 }
 export interface ApiKeyState { key: string | null; masked: string | null; prefix: string | null; hasKey: boolean; }
 export interface ApiNotification {
@@ -210,12 +221,11 @@ export const approveTopup = (adminKey: string, id: string) =>
 export const rejectTopup = (adminKey: string, id: string) =>
   apiFetch<{ message?: string; topup?: ApiPendingTopup }>(`/api/wallet/topup/${id}/reject`, { method: "POST", headers: { "X-Admin-Key": adminKey } });
 export const createTopup = (body: { amount: number; method: string }) =>
-  apiFetch<{ id: string; amount: number; method: string; methodLabel: string; address: string; status: string }>(
-    "/api/wallet/topup",
-    { method: "POST", body },
-  );
-/** User submits "I have paid" — records the payment for operator verification.
- *  It does NOT credit the balance; only an operator approval does that. */
+  apiFetch<ApiTopup & { note: string }>("/api/wallet/topup", { method: "POST", body });
+/** Live status of one top-up (also drives server-side auto-detection). */
+export const getTopup = (id: string) => apiFetch<ApiTopup>(`/api/wallet/topup/${id}`);
+/** User submits "I have paid". For auto-detect invoices this triggers an
+ *  immediate chain check; crediting happens on confirmed exact match. */
 export const submitTopup = (id: string, txRef?: string) =>
   apiFetch<{ id: string; status: string; amount: number; txRef: string | null; message: string }>(
     `/api/wallet/topup/${id}/confirm`,

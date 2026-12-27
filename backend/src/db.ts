@@ -74,14 +74,27 @@ export interface TopupRow {
   amount: number;
   method: string;
   address: string;
-  /** pending = waiting for the operator to verify the payment;
-   *  confirmed = operator approved, balance credited;
+  /** pending = waiting for payment/verification;
+   *  detected = matching on-chain payment seen, awaiting confirmations;
+   *  confirmed = credited (auto-detected or operator approved);
+   *  expired = unique-amount window passed unpaid (manual queue);
    *  rejected = operator rejected (no credit). */
-  status: "pending" | "confirmed" | "rejected";
+  status: "pending" | "detected" | "confirmed" | "expired" | "rejected";
   /** Transaction hash/reference the user pasted when submitting "I have paid". */
   tx_ref: string | null;
   created_at: number;
   confirmed_at: number | null;
+  /** Unique exact crypto amount to send, 4dp string ("10.0037"). Null for
+   *  manual-only methods. The suffix identifies this invoice on-chain. */
+  exact_amount: string | null;
+  /** True when the blockchain watcher may auto-credit this top-up. */
+  auto_detect: boolean;
+  /** Auto-credit window end (ms epoch). Payment tx time must be <= this. */
+  expires_at: number | null;
+  /** On-chain tx hash matched by the watcher. Unique across top-ups. */
+  tx_hash: string | null;
+  detected_at: number | null;
+  confirmations: number | null;
 }
 
 export interface ReferralRow {
@@ -195,11 +208,28 @@ const topupSchema = new Schema<TopupRow>({
   amount: { type: Number, required: true },
   method: { type: String, required: true },
   address: { type: String, required: true },
-  status: { type: String, required: true, default: "pending", enum: ["pending", "confirmed", "rejected"] },
+  status: { type: String, required: true, default: "pending", enum: ["pending", "detected", "confirmed", "expired", "rejected"] },
   tx_ref: { type: String, default: null },
   created_at: { type: Number, required: true },
   confirmed_at: { type: Number, default: null },
+  exact_amount: { type: String, default: null },
+  auto_detect: { type: Boolean, required: true, default: false },
+  expires_at: { type: Number, default: null },
+  // One on-chain tx can credit at most one top-up, ever.
+  tx_hash: {
+    type: String,
+    default: null,
+    index: { unique: true, partialFilterExpression: { tx_hash: { $type: "string" } } },
+  },
+  detected_at: { type: Number, default: null },
+  confirmations: { type: Number, default: null },
 });
+// A unique exact amount may be held by only one ACTIVE invoice per
+// method+address; expiry/confirmation releases the suffix for reuse.
+topupSchema.index(
+  { method: 1, address: 1, exact_amount: 1 },
+  { unique: true, partialFilterExpression: { status: { $in: ["pending", "detected"] }, exact_amount: { $type: "string" } } },
+);
 
 const referralSchema = new Schema<ReferralRow>({
   id: { type: String, required: true, unique: true },

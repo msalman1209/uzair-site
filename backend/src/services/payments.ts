@@ -1,9 +1,11 @@
 /**
- * Wallet top-ups — MANUAL VERIFICATION (no demo, no auto-credit).
- * The user sends crypto to one of the operator's own receiving addresses
- * (env, never hardcoded/demo), clicks "I have paid", and the top-up stays
- * "pending" until the operator verifies and approves it. Only approval
- * credits the balance.
+ * Wallet top-ups — automatic detection where supported, manual otherwise.
+ * USDT TRC20 / USDT+USDC BEP20 (address configured, TOPUP_AUTO_DETECT on):
+ * the user is shown a UNIQUE exact amount (e.g. 10.0037 USDT), sends it to
+ * the operator's own wallet, and the blockchain watcher
+ * (services/topupWatcher.ts) credits the requested USD amount automatically
+ * once the transfer confirms. Wrong amount / expired / other methods stay
+ * on manual operator verification — approval is then the credit step.
  *
  * All 8 methods are always listed (nextpva parity) with honest
  * availability: crypto is available only when its address env var is set;
@@ -28,6 +30,9 @@ export interface TopupMethodInfo {
   configured: boolean;
   available: boolean;
   unavailableReason: string | null;
+  /** True when payments to this method are auto-detected on-chain and
+   *  credited without operator approval (unique exact amount flow). */
+  autoDetect: boolean;
 }
 
 interface MethodMeta {
@@ -51,6 +56,27 @@ const METHOD_META: Record<TopupMethod, MethodMeta> = {
 export const TOPUP_METHODS = Object.keys(METHOD_META) as TopupMethod[];
 export const CARD_UNAVAILABLE_REASON = "Card payments are not set up yet — coming soon.";
 
+/** Methods the blockchain watcher can auto-detect (phase 1). */
+export const AUTO_DETECT_METHODS: TopupMethod[] = ["USDT_TRC20", "USDT_BEP20", "USDC_BEP20"];
+
+/** Address shape check — auto-detection only runs for plausible real
+ *  addresses, so a malformed/fake env address never triggers chain calls. */
+export function isPlausibleAddress(m: TopupMethod, address: string): boolean {
+  if (m === "USDT_TRC20") return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address);
+  if (m === "USDT_BEP20" || m === "USDC_BEP20") return /^0x[0-9a-fA-F]{40}$/.test(address);
+  return address.length > 0;
+}
+
+/** Auto-credit active for this method right now? */
+export function autoDetectEnabled(m: TopupMethod, address: string | null): boolean {
+  return (
+    config.topupAutoDetect &&
+    AUTO_DETECT_METHODS.includes(m) &&
+    !!address &&
+    isPlausibleAddress(m, address)
+  );
+}
+
 /** Deposit address for a method, from env. Empty = not configured. */
 export function methodAddress(m: TopupMethod): string {
   return METHOD_META[m].address();
@@ -64,9 +90,14 @@ export function getMethod(m: TopupMethod): TopupMethodInfo {
   const meta = METHOD_META[m];
   const address = meta.address() || null;
   const configured = m !== "CARD" && address !== null;
+  const autoDetect = configured && autoDetectEnabled(m, address);
   return {
     id: m, label: meta.label, asset: meta.asset, network: meta.network,
-    note: meta.note, minAmount: meta.minAmount, eta: meta.eta,
+    note: meta.note,
+    minAmount: meta.minAmount,
+    eta: autoDetect
+      ? "Automatic — credited ~1 min after the payment confirms"
+      : meta.eta,
     address: configured ? address : null,
     configured, available: configured,
     unavailableReason: configured
@@ -74,6 +105,7 @@ export function getMethod(m: TopupMethod): TopupMethodInfo {
       : m === "CARD"
         ? CARD_UNAVAILABLE_REASON
         : `${meta.label} top-ups are not set up yet — the operator has not added a receiving address for it.`,
+    autoDetect,
   };
 }
 

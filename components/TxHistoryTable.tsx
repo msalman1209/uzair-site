@@ -11,6 +11,7 @@ export function txStatusBadge(status?: string) {
   const s = (status || "completed").toLowerCase();
   if (s === "completed" || s === "approved" || s === "confirmed") return <span className="badge-emerald">Completed</span>;
   if (s === "pending" || s === "awaiting_payment" || s === "submitted") return <span className="badge-amber">Pending</span>;
+  if (s === "detected") return <span className="badge-indigo">Detected — confirming</span>;
   if (s === "refunded") return <span className="badge-indigo">Refunded</span>;
   if (s === "expired") return <span className="badge-slate">Expired</span>;
   if (s === "rejected" || s === "failed" || s === "cancelled") return <span className="badge-red">{s === "rejected" ? "Rejected" : s[0].toUpperCase() + s.slice(1)}</span>;

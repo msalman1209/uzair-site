@@ -1,10 +1,14 @@
 import { Router } from "express";
-import { TopUp, Transaction, User, addTransaction, getUserById, type TopupRow } from "../db";
+import { TopUp, Transaction, getUserById, type TopupRow } from "../db";
 import { requireAdminKey, requireAuth, type AuthedRequest } from "../middleware/auth";
 import { badRequest, notFound, round2 } from "../utils";
 import {
   CARD_UNAVAILABLE_REASON, getAllMethods, getMethod, isTopupMethod, methodLabel, normaliseMethod,
 } from "../services/payments";
+import {
+  allocateExactAmount, checkPendingTopups, creditTopup, maybeCheckTopups,
+} from "../services/topupWatcher";
+import { config } from "../config";
 import { createNotification } from "../services/notifications";
 
 const router = Router();
@@ -20,11 +24,20 @@ function publicTopup(t: TopupRow) {
     txRef: t.tx_ref,
     createdAt: t.created_at,
     confirmedAt: t.confirmed_at,
+    exactAmount: t.exact_amount ?? null,
+    autoDetect: !!t.auto_detect,
+    expiresAt: t.expires_at ?? null,
+    txHash: t.tx_hash ?? null,
+    detectedAt: t.detected_at ?? null,
+    confirmations: t.confirmations ?? null,
   };
 }
 
 router.get("/", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    // Opportunistic auto-detection (throttled) so a just-confirmed payment
+    // shows up in this response — also what makes it work on serverless.
+    await maybeCheckTopups();
     const user = await getUserById(req.user!.id);
     const [txs, topups] = await Promise.all([
       Transaction.find({ user_id: user!.id }).sort({ created_at: -1 }).lean(),
@@ -39,12 +52,12 @@ router.get("/", requireAuth, async (req: AuthedRequest, res, next) => {
       status: "completed",
       date: t.created_at,
     }));
-    // History = transactions + pending/rejected top-ups. Confirmed top-ups
-    // already have a topup transaction from approval, so they appear once.
+    // History = transactions + undecided top-ups. Confirmed top-ups
+    // already have a topup transaction from crediting, so they appear once.
     const history = [
       ...transactions,
       ...topups
-        .filter((t) => t.status === "pending" || t.status === "rejected")
+        .filter((t) => t.status !== "confirmed")
         .map((t) => ({
           id: t.id,
           type: "topup",
@@ -87,22 +100,42 @@ router.post("/topup", requireAuth, async (req: AuthedRequest, res, next) => {
       throw badRequest(`Top-up amount must be at least $${info.minAmount.toFixed(2)} for ${info.label}`);
     if (!info.available || !info.address)
       throw badRequest(info.unavailableReason || `${info.label} top-ups are not set up yet`);
-    const topup: TopupRow = {
-      id: `tp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      user_id: req.user!.id,
-      amount: round2(value),
-      method: m,
-      address: info.address,
-      status: "pending",
-      tx_ref: null,
-      created_at: Date.now(),
-      confirmed_at: null,
-    };
-    await TopUp.create(topup);
-    res.status(201).json({
-      ...publicTopup(topup),
-      note: "Send the payment to the address above, then submit it for verification. Your balance is credited only after the operator checks the payment.",
-    });
+    const now = Date.now();
+    const autoDetect = info.autoDetect;
+    // Auto-detect invoices carry a unique exact amount; allocation races
+    // are settled by the partial unique index — retry with a new suffix.
+    for (let attempt = 0; ; attempt++) {
+      const topup: TopupRow = {
+        id: `tp-${now}-${Math.random().toString(36).slice(2, 8)}`,
+        user_id: req.user!.id,
+        amount: round2(value),
+        method: m,
+        address: info.address,
+        status: "pending",
+        tx_ref: null,
+        created_at: now,
+        confirmed_at: null,
+        exact_amount: autoDetect ? await allocateExactAmount(m, info.address, round2(value)) : null,
+        auto_detect: autoDetect,
+        expires_at: autoDetect ? now + config.topupExpiryMinutes * 60_000 : null,
+        tx_hash: null,
+        detected_at: null,
+        confirmations: null,
+      };
+      try {
+        await TopUp.create(topup);
+        res.status(201).json({
+          ...publicTopup(topup),
+          note: autoDetect
+            ? `Send exactly ${topup.exact_amount} ${info.asset} to the address above within ${config.topupExpiryMinutes} minutes. It is detected automatically and $${topup.amount.toFixed(2)} is credited to your balance once the payment confirms — no need to submit anything. Sending a different amount cannot be auto-credited and goes to manual verification.`
+            : "Send the payment to the address above, then submit it for verification. Your balance is credited only after the operator checks the payment.",
+        });
+        return;
+      } catch (e) {
+        if ((e as { code?: number }).code === 11000 && attempt < 9) continue;
+        throw e;
+      }
+    }
   } catch (e) {
     next(e);
   }
@@ -110,68 +143,54 @@ router.post("/topup", requireAuth, async (req: AuthedRequest, res, next) => {
 
 /**
  * User submits "I have paid" (optionally with the transaction hash).
- * This does NOT credit anything — the operator verifies and approves.
+ * For auto-detect invoices this also triggers an immediate chain check;
+ * crediting still only happens on a confirmed exact-amount match (or
+ * operator approval for manual/unmatched payments).
  */
 router.post("/topup/:id/confirm", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const topup = await TopUp.findOne({ id: req.params.id }).lean();
     if (!topup || topup.user_id !== req.user!.id) throw notFound("Top-up not found");
-    if (topup.status !== "pending") throw badRequest("Top-up has already been decided");
+    if (!["pending", "detected", "expired"].includes(topup.status)) throw badRequest("Top-up has already been decided");
     const txRef = typeof (req.body || {}).txRef === "string" ? (req.body.txRef as string).trim().slice(0, 128) : "";
     const updated = await TopUp.findOneAndUpdate(
-      { id: topup.id, status: "pending" },
+      { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
       { $set: { tx_ref: txRef || topup.tx_ref } },
       { returnDocument: "after" },
     ).lean();
     if (!updated) throw badRequest("Top-up has already been decided");
+    if (topup.auto_detect) await maybeCheckTopups();
+    const fresh = await TopUp.findOne({ id: topup.id }).lean();
     res.json({
       id: topup.id,
-      status: "pending",
+      status: fresh?.status || "pending",
       amount: topup.amount,
       method: topup.method,
       methodLabel: methodLabel(topup.method),
       txRef: updated.tx_ref || null,
-      message: "Submitted for verification — your balance will be credited after the payment is checked.",
+      message:
+        fresh?.status === "confirmed"
+          ? "Payment detected and credited to your balance."
+          : topup.auto_detect
+            ? "Checking the blockchain — your balance is credited automatically once the exact payment confirms."
+            : "Submitted for verification — your balance will be credited after the payment is checked.",
     });
   } catch (e) {
     next(e);
   }
 });
 
-/** Operator: approve a verified payment — the ONLY step that credits. */
+/** Operator: approve a verified payment. Shares the atomic credit path
+ *  with auto-detection — only one of them can ever credit a top-up. */
 router.post("/topup/:id/approve", requireAdminKey, async (req, res, next) => {
   try {
     const topup = await TopUp.findOne({ id: req.params.id }).lean();
     if (!topup) throw notFound("Top-up not found");
-    if (topup.status !== "pending") throw badRequest("Top-up has already been decided");
-    const now = Date.now();
-    // Atomic: only a still-pending top-up can be approved (no double credit).
-    const confirmed = await TopUp.findOneAndUpdate(
-      { id: topup.id, status: "pending" },
-      { $set: { status: "confirmed", confirmed_at: now } },
-      { returnDocument: "after" },
-    ).lean();
-    if (!confirmed) throw badRequest("Top-up has already been decided");
-    const user = await User.findOneAndUpdate(
-      { id: topup.user_id },
-      { $inc: { balance: topup.amount } },
-      { returnDocument: "after" },
-    ).lean();
-    const balance = round2(user!.balance);
-    await addTransaction(
-      topup.user_id,
-      "topup",
-      topup.amount,
-      `Top-up via ${methodLabel(topup.method)} (verified)`,
-    );
-    await createNotification({
-      userId: topup.user_id,
-      type: "topup_approved",
-      title: "Top-up approved",
-      body: `Your $${topup.amount.toFixed(2)} top-up via ${methodLabel(topup.method)} was approved and credited.`,
-      href: "/dashboard/wallet",
-    });
-    res.json({ id: topup.id, status: "confirmed", amount: topup.amount, balance });
+    if (!["pending", "detected", "expired"].includes(topup.status))
+      throw badRequest("Top-up has already been decided");
+    const credited = await creditTopup(topup as TopupRow, { auto: false });
+    if (!credited) throw badRequest("Top-up has already been decided");
+    res.json({ id: topup.id, status: "confirmed", amount: topup.amount, balance: credited.balance });
   } catch (e) {
     next(e);
   }
@@ -182,9 +201,10 @@ router.post("/topup/:id/reject", requireAdminKey, async (req, res, next) => {
   try {
     const topup = await TopUp.findOne({ id: req.params.id }).lean();
     if (!topup) throw notFound("Top-up not found");
-    if (topup.status !== "pending") throw badRequest("Top-up has already been decided");
+    if (!["pending", "detected", "expired"].includes(topup.status))
+      throw badRequest("Top-up has already been decided");
     const rejected = await TopUp.findOneAndUpdate(
-      { id: topup.id, status: "pending" },
+      { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
       { $set: { status: "rejected" } },
       { returnDocument: "after" },
     ).lean();
@@ -202,10 +222,26 @@ router.post("/topup/:id/reject", requireAdminKey, async (req, res, next) => {
   }
 });
 
-/** Operator: queue of top-ups waiting for verification, with user + reference. */
+/**
+ * Force an auto-detection pass now (cron ping for serverless deployments,
+ * where the interval watcher cannot run). Admin key required.
+ */
+router.post("/check-payments", requireAdminKey, async (_req, res, next) => {
+  try {
+    const summary = await checkPendingTopups({ force: true });
+    res.json({ ok: true, ...summary });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** Operator queue: everything not yet decided — manual payments plus
+ *  auto invoices that are detected/expired/unmatched and need a human. */
 router.get("/topups/pending", requireAdminKey, async (_req, res, next) => {
   try {
-    const pending = await TopUp.find({ status: "pending" }).sort({ created_at: 1 }).lean();
+    const pending = await TopUp.find({ status: { $in: ["pending", "detected", "expired"] } })
+      .sort({ created_at: 1 })
+      .lean();
     const rows = await Promise.all(
       pending.map(async (t) => {
         const user = await getUserById(t.user_id);
@@ -219,6 +255,10 @@ router.get("/topups/pending", requireAdminKey, async (_req, res, next) => {
           txRef: t.tx_ref,
           userEmail: user?.email || t.user_id,
           createdAt: t.created_at,
+          exactAmount: t.exact_amount ?? null,
+          autoDetect: !!t.auto_detect,
+          expiresAt: t.expires_at ?? null,
+          txHash: t.tx_hash ?? null,
         };
       }),
     );
@@ -230,6 +270,8 @@ router.get("/topups/pending", requireAdminKey, async (_req, res, next) => {
 
 router.get("/topup/:id", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    // Live status polling from the wallet page drives detection too.
+    await maybeCheckTopups();
     const topup = await TopUp.findOne({ id: req.params.id }).lean();
     if (!topup || topup.user_id !== req.user!.id) throw notFound("Top-up not found");
     res.json(publicTopup(topup as TopupRow));

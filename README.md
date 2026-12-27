@@ -201,6 +201,7 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | `APICC_FX_LIVE` | Enable live CNY→USD fetching (Frankfurter/ECB → Open ER API → stale last-good → `APICC_CNY_USD_RATE` fallback) |
      | `WALLET_USDT_TRC20_ADDRESS` (+ `WALLET_USDT_BEP20_ADDRESS`, `WALLET_USDC_BEP20_ADDRESS`, `WALLET_BTC_ADDRESS`, `WALLET_ETH_ADDRESS`, `WALLET_LTC_ADDRESS`, `WALLET_SOL_ADDRESS`) | Your own crypto receiving addresses; a method is available only when its address is set (Card is not set up yet) |
      | `ADMIN_API_KEY` | Operator key for approving/rejecting top-ups after you verify payment |
+     | `TOPUP_AUTO_DETECT` | Automatic top-up detection for USDT TRC20 + USDT/USDC BEP20 (unique exact amount + blockchain polling, credited on confirmation; default on, `0` = manual only). Optional: `TOPUP_EXPIRY_MINUTES` (120), `TOPUP_POLL_SECONDS` (20), `TRONGRID_API_KEY`, `BSC_RPC_URL`, `BEP20_CONFIRMATIONS` (15). On Vercel, cron-ping `POST /api/wallet/check-payments` (X-Admin-Key) every minute |
      | `DASHBOARD_BANNER_TEXT` | Dashboard banner text (empty/unset = hidden) |
      | `SUPPORT_TELEGRAM_URL` | Telegram support link (unset = none shown) |
      | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Password-reset email; all of host/user/pass/from required, otherwise forgot-password honestly returns 503 |

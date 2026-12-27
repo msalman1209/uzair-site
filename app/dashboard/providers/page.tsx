@@ -388,9 +388,9 @@ export default function ProvidersPage() {
                     {pending.map((t) => (
                       <tr key={t.id} className="border-b border-slate-50 transition last:border-0 hover:bg-slate-50/60">
                         <td className="px-5 py-3.5 font-semibold text-slate-900">{t.userEmail}</td>
-                        <td className="px-5 py-3 text-slate-600">{t.methodLabel}</td>
-                        <td className="px-5 py-3.5 font-display font-extrabold tabular-nums text-indigo-500">{fmt(t.amount)}</td>
-                        <td className="max-w-40 truncate px-5 py-3 font-mono text-xs text-slate-500">{t.txRef || "—"}</td>
+                        <td className="px-5 py-3 text-slate-600">{t.methodLabel}{t.status !== "pending" && <span className="block text-xs font-semibold text-amber-600">{t.status}</span>}</td>
+                        <td className="px-5 py-3.5"><span className="font-display font-extrabold tabular-nums text-indigo-500">{fmt(t.amount)}</span>{t.exactAmount && <span className="block text-xs tabular-nums text-slate-400">exact {t.exactAmount}</span>}</td>
+                        <td className="max-w-40 truncate px-5 py-3 font-mono text-xs text-slate-500">{t.txHash || t.txRef || "—"}</td>
                         <td className="px-5 py-3 text-slate-500">{new Date(t.createdAt).toLocaleString()}</td>
                         <td className="px-5 py-3">
                           <span className="flex gap-2">

@@ -128,6 +128,33 @@ interface Store {
 const Ctx = createContext<Store | null>(null);
 const KEY = "uzair-site-store-v1";
 const TOKEN_KEY = "uzair-site-token";
+const USER_CACHE_KEY = "uzair-site-user";
+
+/** Minimal cached user (name/email/prefs only — never balance or numbers),
+ *  saved alongside the token so a refresh can restore the session
+ *  immediately and a transient backend failure never looks like a logout.
+ *  The backend /me response remains the source of truth and overwrites it. */
+function loadCachedUser(): User | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (!localStorage.getItem(TOKEN_KEY)) return null;
+    const raw = localStorage.getItem(USER_CACHE_KEY);
+    if (!raw) return null;
+    const u = JSON.parse(raw) as Partial<User>;
+    if (!u || typeof u.email !== "string" || typeof u.name !== "string") return null;
+    return {
+      name: u.name, email: u.email,
+      notifications: { ...DEFAULT_NOTIFICATIONS, ...(u.notifications ?? {}) },
+      twoFactorEnabled: !!u.twoFactorEnabled,
+    };
+  } catch { return null; }
+}
+function saveCachedUser(u: User | null) {
+  try {
+    if (u) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
+    else localStorage.removeItem(USER_CACHE_KEY);
+  } catch { /* storage unavailable */ }
+}
 /** Demo mode is opt-in only (UI preview without a backend). Default off:
  *  an unreachable backend means an honest offline state, never fake data. */
 const DEMO_MODE_ENABLED = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
@@ -229,9 +256,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (received) beep();
   }, [beep]);
 
-  const refreshBackend = async () => {
+  const refreshBackend = async (): Promise<"ok" | "unauthorized" | "error" | "no-token"> => {
     const token = api.getToken();
-    if (!token) { setServer(s => ({ ...s, user: null })); return; }
+    if (!token) { setServer(s => ({ ...s, user: null })); return "no-token"; }
     try {
       // Core session data must succeed; optional panels (API key may be
       // absent, referrals/notifications) must never fail the session.
@@ -241,6 +268,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       ]);
       const acts = numbersRes.activations.map(toActivation);
       noteTransitions(acts);
+      saveCachedUser(toUser(meRes.user));
       if (cfgRes.status === "fulfilled") setSiteConfig(cfgRes.value);
       setServer(prev => ({
         user: toUser(meRes.user),
@@ -260,11 +288,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         notifications: notifRes.status === "fulfilled" ? notifRes.value.notifications : prev.notifications,
         unreadCount: notifRes.status === "fulfilled" ? notifRes.value.unreadCount : prev.unreadCount,
       }));
+      return "ok";
     } catch (e) {
       if (e instanceof api.ApiError && e.status === 401) {
+        // Genuine expired/invalid token: clear the session for real.
         api.setToken(null);
+        saveCachedUser(null);
         setServer(s => ({ ...s, user: null }));
+        return "unauthorized";
       }
+      // Transient failure (network/backend hiccup): keep token + cached
+      // user untouched — this must never look like a logout.
+      return "error";
     }
   };
   const refreshRef = useRef(refreshBackend);
@@ -286,7 +321,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       clearDemoState();
       setLoaded(false);
       setState(initial);
-      setServer(emptyServer);
+      // Backend down is NOT a logout: a stored session stays signed in
+      // (cached user, offline banner, actions blocked) until the backend
+      // answers again or the user logs out. No token = no user, as before.
+      const cached = loadCachedUser();
+      setServer({ ...emptyServer, user: cached });
       setMode("offline");
     };
     try {
@@ -297,9 +336,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         clearDemoState();
         setLoaded(false);
         setState(initial);
-        setMode("backend");
         api.getSiteConfig().then(setSiteConfig).catch(() => {});
-        if (api.getToken()) await refreshRef.current();
+        if (api.getToken()) {
+          // Restore the session BEFORE entering backend mode. `ready`
+          // (mode !== "checking") is what releases the dashboard route
+          // guard; flipping mode first made ready=true with user still
+          // null, so every refresh bounced a valid session to /login.
+          let result = await refreshRef.current();
+          for (let attempt = 0; result === "error" && attempt < 2; attempt++) {
+            await new Promise(r => setTimeout(r, 600));
+            result = await refreshRef.current();
+          }
+          if (result === "error") {
+            // Backend answered health but session data failed transiently:
+            // stay signed in with the cached user; data refills on the
+            // next refresh/poll. Only a real 401 (handled inside
+            // refreshBackend) ends the session.
+            const cached = loadCachedUser();
+            if (cached) setServer(s => ({ ...s, user: cached }));
+          }
+        }
+        setMode("backend");
       } else if (DEMO_MODE_ENABLED) {
         goDemo();
       } else {
@@ -414,12 +471,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
 
     return {
-      user: backendMode ? server.user : demoMode ? state.user : null,
+      // Offline keeps the cached session user (backend down ≠ logged out);
+      // with no stored token loadCachedUser() is null, so nothing fake.
+      user: backendMode || offline ? server.user : demoMode ? state.user : null,
       login: async (email, password, code) => {
         requireBackendOrDemo();
         if (backendMode) {
           const res = await api.login({ email, password, code: code || undefined });
           api.setToken(res.token);
+          saveCachedUser(toUser(res.user));
+          setServer(s => ({ ...s, user: toUser(res.user) }));
           await refreshRef.current();
         } else {
           void password; // demo mode: any email + 4-char password works (validated by the page)
@@ -431,6 +492,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (backendMode) {
           const res = await api.register({ name, email, password, referralCode: referralCode || undefined });
           api.setToken(res.token);
+          saveCachedUser(toUser(res.user));
+          setServer(s => ({ ...s, user: toUser(res.user) }));
           await refreshRef.current();
         } else {
           demoLogin(email);
@@ -439,6 +502,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       logout: () => {
         api.setToken(null);
+        saveCachedUser(null);
         try { localStorage.removeItem(TOKEN_KEY); } catch {}
         if (!DEMO_MODE_ENABLED) clearDemoState();
         setServer(emptyServer); prevStatusRef.current.clear();
@@ -488,10 +552,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       signOutEverywhere: async () => {
         if (!backendMode) throw new api.ApiError(0, demoMode ? "Sessions are not available in demo mode." : OFFLINE_MESSAGE);
         await api.signOutEverywhere();
+        saveCachedUser(null);
       },
       deleteAccount: async (password) => {
         if (!backendMode) throw new api.ApiError(0, demoMode ? "Account deletion is not available in demo mode." : OFFLINE_MESSAGE);
         await api.deleteAccount({ password, confirm: "DELETE" });
+        saveCachedUser(null);
       },
       transferNumber: async (input) => {
         requireBackendOrDemo();

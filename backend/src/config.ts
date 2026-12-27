@@ -72,6 +72,24 @@ export const config = {
   walletEthAddress: process.env.WALLET_ETH_ADDRESS || "",
   walletLtcAddress: process.env.WALLET_LTC_ADDRESS || "",
   walletSolAddress: process.env.WALLET_SOL_ADDRESS || "",
+  // Automatic top-up detection (unique exact amount + blockchain polling).
+  // On by default when a supported method's address is configured
+  // (USDT TRC20 via TronGrid, USDT/USDC BEP20 via public BSC RPC).
+  // TOPUP_AUTO_DETECT=0 keeps every top-up on manual operator approval.
+  topupAutoDetect: !["0", "false", "no", "off"].includes((process.env.TOPUP_AUTO_DETECT || "").trim().toLowerCase()),
+  // Minutes a unique-amount invoice stays valid for auto-credit.
+  topupExpiryMinutes: envNumber("TOPUP_EXPIRY_MINUTES", 120, (v) => v >= 5 && v <= 10080),
+  // Watcher poll interval (standalone backend only; serverless uses
+  // opportunistic checks on wallet requests + POST /api/wallet/check-payments).
+  topupPollSeconds: envNumber("TOPUP_POLL_SECONDS", 20, (v) => v >= 5 && v <= 3600),
+  // Optional TronGrid API key (higher rate limits). Never log it.
+  trongridApiKey: process.env.TRONGRID_API_KEY || "",
+  trongridBaseUrl: process.env.TRONGRID_BASE_URL || "https://api.trongrid.io",
+  // Public BSC JSON-RPC endpoint for BEP20 log scanning (no key needed;
+  // point at your own node/provider if the public one rate-limits).
+  bscRpcUrl: process.env.BSC_RPC_URL || "https://bsc-dataseed.binance.org",
+  // BEP20 confirmations required before auto-credit (~3s/block on BSC).
+  bep20Confirmations: envNumber("BEP20_CONFIRMATIONS", 15, (v) => Number.isInteger(v) && v >= 1 && v <= 1000),
   // Dashboard banner (empty = hidden) + Telegram support link (empty = null).
   dashboardBannerText: process.env.DASHBOARD_BANNER_TEXT || "",
   supportTelegramUrl: process.env.SUPPORT_TELEGRAM_URL || "",

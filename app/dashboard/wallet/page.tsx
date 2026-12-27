@@ -15,7 +15,9 @@ export default function Wallet() {
   const [methodsError, setMethodsError] = useState("");
   const [method, setMethod] = useState<api.ApiTopupMethod | null>(null);
   const [amount, setAmount] = useState("10");
-  const [created, setCreated] = useState<{ id: string; address: string; methodLabel: string; asset: string; network: string; amount: number } | null>(null);
+  const [created, setCreated] = useState<{ id: string; address: string; methodLabel: string; asset: string; network: string; amount: number; exactAmount: string | null; autoDetect: boolean; expiresAt: number | null; status: string } | null>(null);
+  const [copiedExact, setCopiedExact] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [txRef, setTxRef] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,7 +45,7 @@ export default function Wallet() {
     setBusy(true);
     try {
       const t = await api.createTopup({ amount: value, method: method.id });
-      setCreated({ id: t.id, address: t.address, methodLabel: t.methodLabel, asset: method.asset, network: method.network, amount: value });
+      setCreated({ id: t.id, address: t.address, methodLabel: t.methodLabel, asset: method.asset, network: method.network, amount: value, exactAmount: t.exactAmount, autoDetect: t.autoDetect, expiresAt: t.expiresAt, status: t.status });
       await refresh();
     } catch (e) {
       setNotify(e instanceof Error ? e.message : "Could not create the top-up — please try again.");
@@ -54,8 +56,8 @@ export default function Wallet() {
     if (!created) return;
     setBusy(true);
     try {
-      await api.submitTopup(created.id, txRef.trim());
-      setNotify("Submitted for verification — your balance will be credited after the payment is checked.");
+      const r = await api.submitTopup(created.id, txRef.trim());
+      setNotify(r.message || "Submitted for verification — your balance will be credited after the payment is checked.");
       setCreated(null); setTxRef("");
       await refresh();
     } catch (e) {
@@ -68,6 +70,33 @@ export default function Wallet() {
     try { await topUp(value, "Demo"); setNotify(`${fmt(value)} credited (demo mode — simulated, fake data).`); }
     catch { setNotify("Top-up failed — please try again."); }
   };
+
+
+  // Auto-detect invoice: poll live status so the credit lands on screen
+  // without a refresh; 1s tick drives the expiry countdown.
+  useEffect(() => {
+    if (!created?.autoDetect) return;
+    if (["confirmed", "rejected"].includes(created.status)) return;
+    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    const poll = setInterval(() => {
+      api.getTopup(created.id)
+        .then((t) => {
+          setCreated((c) => (c && c.id === t.id ? { ...c, status: t.status } : c));
+          if (t.status === "confirmed") {
+            setNotify(`Payment detected — ${fmt(t.amount)} credited to your balance.`);
+            void refresh();
+          }
+        })
+        .catch(() => { /* transient; next poll retries */ });
+    }, 5000);
+    return () => { clearInterval(tick); clearInterval(poll); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [created?.id, created?.autoDetect, created?.status]);
+
+  const expiryLeft = created?.expiresAt ? Math.max(0, created.expiresAt - nowMs) : null;
+  const expiryLabel = expiryLeft === null ? null
+    : expiryLeft <= 0 ? "expired"
+    : `${Math.floor(expiryLeft / 3600000)}h ${String(Math.floor((expiryLeft % 3600000) / 60000)).padStart(2, "0")}m ${String(Math.floor((expiryLeft % 60000) / 1000)).padStart(2, "0")}s left`;
 
   const pending = topups.filter((t) => !["approved", "completed", "confirmed", "rejected"].includes((t.status || "").toLowerCase()));
 
@@ -86,7 +115,7 @@ export default function Wallet() {
               <span className="badge-emerald"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" /> Active</span>
             </div>
             <p className="mt-3 font-display text-4xl font-extrabold tabular-nums tracking-tight text-slate-900">{fmt(balance)}</p>
-            <p className="mt-2 text-sm leading-6 text-slate-500">Deposits are credited after operator verification — not instantly.</p>
+            <p className="mt-2 text-sm leading-6 text-slate-500">USDT (TRC20/BEP20) and USDC (BEP20) deposits are detected automatically and credited once confirmed. Other methods are credited after operator verification.</p>
             {demoMode && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">Demo mode — fake data, top-ups are simulated.</p>}
             {!backendMode && !demoMode && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">Server unavailable — please try again in a few minutes.</p>}
           </div>
@@ -116,7 +145,27 @@ export default function Wallet() {
                   <p className="mt-2.5 text-center text-xs font-semibold text-slate-500">Scan to pay</p>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="font-display text-base font-bold text-slate-900">Send exactly <span className="tabular-nums text-indigo-500">{fmt(created.amount)}</span> in {created.asset}</p>
+                  {created.autoDetect && created.exactAmount ? (
+                    <div>
+                      <p className="text-sm font-semibold text-slate-500">Send exactly this amount</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <span className="font-display text-3xl font-extrabold tabular-nums tracking-tight text-indigo-600">{created.exactAmount} {created.asset}</span>
+                        <button onClick={() => { navigator.clipboard?.writeText(created.exactAmount!); setCopiedExact(true); setTimeout(() => setCopiedExact(false), 2000); }} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700">{copiedExact ? "Copied ✓" : "Copy amount"}</button>
+                      </div>
+                      <p className="mt-1 text-sm text-slate-500">You receive <strong className="text-slate-900">{fmt(created.amount)}</strong> balance. The small extra digits identify your payment — a different amount cannot be credited automatically.</p>
+                      {expiryLabel && created.status !== "confirmed" && (
+                        <p className="mt-1 text-sm font-semibold text-slate-700">{expiryLabel === "expired" ? "This invoice has expired — if you already paid, submit the tx hash below for manual verification." : `Pay within: ${expiryLabel}`}</p>
+                      )}
+                      <p className="mt-2 text-sm font-semibold">
+                        {created.status === "confirmed" ? <span className="text-emerald-600">✓ Payment detected and credited.</span>
+                          : created.status === "detected" ? <span className="text-indigo-600">Payment detected — waiting for blockchain confirmation…</span>
+                          : created.status === "expired" ? <span className="text-slate-500">Expired — manual verification only now.</span>
+                          : <span className="text-amber-600">Waiting for your payment… this page updates automatically.</span>}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="font-display text-base font-bold text-slate-900">Send exactly <span className="tabular-nums text-indigo-500">{fmt(created.amount)}</span> in {created.asset}</p>
+                  )}
                   <p className="mt-1 text-sm text-slate-500">{created.methodLabel} · network: <strong className="text-slate-900">{created.network}</strong></p>
                   <div className="mt-3 flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 font-mono text-xs break-all text-slate-700">
                     <span className="min-w-0 flex-1">{created.address}</span>
@@ -132,7 +181,9 @@ export default function Wallet() {
                     <button onClick={submitPaid} disabled={busy} className="btn-primary !py-3 disabled:opacity-50">{busy ? "Submitting…" : "I have paid"}</button>
                     <button onClick={() => { setCreated(null); setTxRef(""); }} className="btn-outline !py-3">Back</button>
                   </div>
-                  <p className="mt-3 text-xs leading-5 text-slate-400">Your balance is credited only after the payment is checked by the operator.</p>
+                  <p className="mt-3 text-xs leading-5 text-slate-400">{created.autoDetect
+                      ? "Credited automatically ~1 minute after the payment confirms on-chain. Wrong amount or wrong network cannot be auto-credited — submit the tx hash above and the operator will verify it manually."
+                      : "Your balance is credited only after the payment is checked by the operator."}</p>
                 </div>
               </div>
             </div>
@@ -166,7 +217,7 @@ export default function Wallet() {
                         className={`rounded-2xl border p-4 text-left shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${method?.id === m.id && !disabled ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"} ${disabled ? "cursor-not-allowed opacity-60" : ""}`}>
                         <span className="flex items-center justify-between gap-2">
                           <span className="text-sm font-bold text-slate-900">{m.label}</span>
-                          {disabled ? <span className="badge-slate">{m.id === "CARD" ? "Coming soon" : "Unavailable"}</span> : method?.id === m.id ? <span className="badge-indigo">Selected</span> : null}
+                          {disabled ? <span className="badge-slate">{m.id === "CARD" ? "Coming soon" : "Unavailable"}</span> : method?.id === m.id ? <span className="badge-indigo">Selected</span> : m.autoDetect ? <span className="badge-emerald">Automatic</span> : null}
                         </span>
                         <span className="mt-1 block text-xs leading-5 text-slate-500">Min {fmt(m.minAmount)} · {m.eta}{m.network ? ` · ${m.network}` : ""}</span>
                         {disabled && m.unavailableReason && <span className="mt-1 block text-xs leading-5 text-amber-700">{m.unavailableReason}</span>}
@@ -196,7 +247,7 @@ export default function Wallet() {
                 {pending.map((t) => (
                   <tr key={t.id} className="border-b border-slate-50 transition last:border-0 hover:bg-slate-50/60">
                     <td className="px-5 py-3.5 font-semibold text-slate-900">{t.methodLabel}</td>
-                    <td className="px-5 py-3.5 font-display font-extrabold tabular-nums text-indigo-500">{fmt(t.amount)}</td>
+                    <td className="px-5 py-3.5"><span className="font-display font-extrabold tabular-nums text-indigo-500">{fmt(t.amount)}</span>{t.exactAmount && <span className="block text-xs tabular-nums text-slate-400">send {t.exactAmount}</span>}</td>
                     <td className="px-5 py-3">{txStatusBadge(t.status)}</td>
                     <td className="px-5 py-3 text-slate-500">{new Date(t.createdAt).toLocaleString()}</td>
                   </tr>
