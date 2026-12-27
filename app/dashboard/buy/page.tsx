@@ -12,6 +12,15 @@ import { dialCodeForCountry, flagForCountry, fmt } from "@/lib/format";
 import { SERVERS, normalizeServerId, serverById, type ServerId } from "@/lib/servers";
 
 const RENDER_LIMIT = 120;
+/** Short tab labels so all six servers fit one compact row; full name in tooltip + note line. */
+const SERVER_SHORT_NAME: Record<string, string> = {
+  "all-in-one": "All in One",
+  ltr1: "LTR 1",
+  ltr2: "LTR 2",
+  str1: "STR 1",
+  str2: "STR 2",
+  global: "Global OTP",
+};
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const US_STATES: [string, string][] = [
@@ -298,7 +307,7 @@ function BuyInner() {
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [favOnly, setFavOnly] = useState(false);
-  const [infoDismissedFor, setInfoDismissedFor] = useState<ServerId | null>(null);
+  const [infoExpandedFor, setInfoExpandedFor] = useState<ServerId | null>(null);
   const [favourites, setFavourites] = useState<Set<string>>(new Set());
   const [selectedOfferId, setSelectedOfferId] = useState("");
   const [quantity, setQuantity] = useState(1);
@@ -765,7 +774,7 @@ function BuyInner() {
   );
 
   const listStatus = (count: number, noun = "service") => (
-    <p className="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+    <p className="mt-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
       {pricesLoading
         ? "Loading live catalog…"
         : `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"} · ${srv.name}${count > RENDER_LIMIT ? ` · showing first ${RENDER_LIMIT}, search to narrow` : ""}`}
@@ -841,60 +850,60 @@ function BuyInner() {
   );
 
   return (
-    <div className="space-y-4 pb-2">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="page-title">Buy Numbers</h1>
-          <p className="page-sub">Five servers plus All in One. Live services, stock and prices — surcharges are shown in the total before you buy.</p>
+    <div className="-mt-2 space-y-3 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">Buy Numbers</h1>
+          <p className="hidden text-xs text-slate-500 sm:block">Live services, stock and prices — surcharges shown in the total.</p>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3.5 py-1.5 text-sm font-bold text-indigo-500 shadow-sm">Balance {fmt(balance)}</span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-[13px] font-bold text-indigo-500 shadow-sm">Balance {fmt(balance)}</span>
       </div>
 
-      {/* Server selector — compact 3+3 tiles so names/stats never wrap awkwardly */}
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3" role="tablist" aria-label="Servers">
+      {/* Server selector — one compact row of tabs so services are visible immediately */}
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Servers">
         {SERVERS.map((s) => {
           const active = server === s.id;
           const meta = serverCardMeta(s.id);
           const metaMuted = meta === "Catalog unavailable" || meta.startsWith("Loading");
+          const shortMeta = metaMuted ? meta : meta.split(" · ")[1] ?? meta;
           return (
             <button
-              key={s.id} role="tab" aria-selected={active} onClick={() => selectServer(s.id)} title={s.name}
-              className={`relative min-w-0 rounded-xl border px-3.5 py-3 text-left shadow-card transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? "border-indigo-600 bg-indigo-50/60 ring-2 ring-indigo-600/25" : "border-slate-200/80 bg-white hover:border-indigo-300 hover:shadow-lift"}`}
+              key={s.id} role="tab" aria-selected={active} onClick={() => selectServer(s.id)}
+              title={`${s.name} — ${s.tag} · ${meta}`}
+              className={`inline-flex min-w-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? "gradient-primary border-transparent font-bold text-white shadow-primary" : "border-slate-200 bg-white font-semibold text-slate-700 shadow-sm hover:border-indigo-300 hover:text-indigo-700"}`}
             >
-              <span className="flex items-center justify-between gap-2">
-                <span className="badge-indigo truncate">{s.badge}</span>
-                {active && (
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white" aria-hidden="true">
-                    <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
-                  </span>
-                )}
-              </span>
-              <p className="mt-1.5 truncate font-display text-[15px] font-bold leading-5 tracking-tight text-slate-900">{s.name}</p>
-              <p className="truncate text-xs leading-4 text-slate-500" title={s.tag}>{s.tag}</p>
-              <p className={`mt-1 truncate text-xs leading-4 ${metaMuted ? "font-medium text-slate-400" : "font-semibold text-indigo-600"}`}>{meta}</p>
+              {active && (
+                <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth={3} stroke="currentColor" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
+              )}
+              <span className="whitespace-nowrap">{SERVER_SHORT_NAME[s.id] ?? s.name}</span>
+              <span className={`hidden whitespace-nowrap text-[11px] font-medium sm:inline ${active ? "text-indigo-100" : metaMuted ? "text-slate-400" : "text-indigo-500"}`}>{shortMeta}</span>
             </button>
           );
         })}
       </div>
 
-      {infoDismissedFor !== server && (
-        <div className="card flex items-start gap-2.5 px-4 py-2.5">
-          <svg className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12v-.008z" /></svg>
-          <p className="min-w-0 flex-1 text-[13px] leading-5 text-slate-500">
+      {/* One-line server note; full honest wording expandable */}
+      <div className="-mt-1">
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-5 text-slate-500">
+          <svg className="h-3.5 w-3.5 shrink-0 text-indigo-500" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12v-.008z" /></svg>
+          <span><span className="font-semibold text-slate-700">{srv.name}</span> · {srv.tag} · No automatic refund.</span>
+          <button type="button" onClick={() => setInfoExpandedFor(infoExpandedFor === server ? null : server)} aria-expanded={infoExpandedFor === server}
+            className="font-semibold text-indigo-600 underline-offset-2 transition hover:underline">
+            {infoExpandedFor === server ? "Hide details" : "Details"}
+          </button>
+        </p>
+        {infoExpandedFor === server && (
+          <p className="mt-1 max-w-3xl rounded-xl bg-slate-50 px-3.5 py-2.5 text-[13px] leading-5 text-slate-500 ring-1 ring-inset ring-slate-200/70">
             <span className="font-semibold text-slate-900">{srv.name}:</span> {srv.desc} {srv.validity}. No automatic refund — cancellation is subject to provider/server rules, so check the service before buying.
           </p>
-          <button type="button" onClick={() => setInfoDismissedFor(server)} aria-label="Dismiss server info"
-            className="shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600">
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-          </button>
-        </div>
-      )}
+        )}
+      </div>
 
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         {/* Left: buy panel */}
-        <section className="card min-w-0 p-5 sm:p-6" aria-label={`Buy on ${srv.name}`}>
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="relative min-w-0 flex-1">
+        <section className="card min-w-0 p-4 sm:p-5" aria-label={`Buy on ${srv.name}`}>
+          <div className="flex flex-row flex-wrap gap-2.5">
+            <div className="relative min-w-[180px] flex-1 basis-full sm:basis-auto">
               <svg className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search a service — WhatsApp, TikTok, Google…" className="input !pl-10" aria-label="Search services" />
             </div>
@@ -905,36 +914,42 @@ function BuyInner() {
               <svg className="h-4 w-4" fill={favOnly ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3.75h10.5a.75.75 0 01.75.75v15.75l-6-3.75-6 3.75V4.5a.75.75 0 01.75-.75z" /></svg>
               Fav{favourites.size ? ` (${favourites.size})` : ""}
             </button>
+            {server === "all-in-one" && (
+              <div className="inline-flex shrink-0 flex-wrap gap-1 self-center rounded-full border border-slate-200 bg-slate-100 p-1" role="tablist" aria-label="Order mode">
+                <Chip active={allMode === "single"} onClick={() => setAllMode("single")}>Single</Chip>
+                <Chip active={allMode === "combo"} onClick={() => setAllMode("combo")}>Combo</Chip>
+              </div>
+            )}
           </div>
 
           {/* ---------- All in One ---------- */}
           {server === "all-in-one" && (
             <>
-              <div className="mt-5 inline-flex flex-wrap gap-1 rounded-full border border-slate-200 bg-slate-100 p-1" role="tablist" aria-label="Order mode">
-                <Chip active={allMode === "single"} onClick={() => setAllMode("single")}>Single</Chip>
-                <Chip active={allMode === "combo"} onClick={() => setAllMode("combo")}>Combo</Chip>
-              </div>
               {allMode === "single" ? (
                 <>
-                  {carrierChips.length > 0 && (
-                    <div className="mt-4 flex flex-wrap gap-2" aria-label="Carrier filter">
-                      <Chip active={carrier === "All"} onClick={() => setCarrier("All")}>All carriers</Chip>
-                      {carrierChips.map((c) => (
-                        <Chip key={c} active={carrier === c} onClick={() => setCarrier(c)}>{c}</Chip>
-                      ))}
-                    </div>
-                  )}
-                  {cardTypes.length > 0 && cap("cardType") && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Card type">
-                      <span className="text-xs font-semibold text-slate-500">Card type:</span>
-                      <Chip active={cardType === ""} onClick={() => setCardType("")}>Any</Chip>
-                      {cardTypes.map((c) => (
-                        <Chip key={c} active={cardType === c} onClick={() => setCardType(c)}>{cardTypeLabel(c)}</Chip>
-                      ))}
+                  {(carrierChips.length > 0 || (cardTypes.length > 0 && cap("cardType"))) && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      {carrierChips.length > 0 && (
+                        <span className="contents" aria-label="Carrier filter">
+                          <Chip active={carrier === "All"} onClick={() => setCarrier("All")}>All carriers</Chip>
+                          {carrierChips.map((c) => (
+                            <Chip key={c} active={carrier === c} onClick={() => setCarrier(c)}>{c}</Chip>
+                          ))}
+                        </span>
+                      )}
+                      {cardTypes.length > 0 && cap("cardType") && (
+                        <span className="contents" aria-label="Card type">
+                          <span className="ml-1 text-xs font-semibold text-slate-500">Card type:</span>
+                          <Chip active={cardType === ""} onClick={() => setCardType("")}>Any</Chip>
+                          {cardTypes.map((c) => (
+                            <Chip key={c} active={cardType === c} onClick={() => setCardType(c)}>{cardTypeLabel(c)}</Chip>
+                          ))}
+                        </span>
+                      )}
                     </div>
                   )}
                   {listStatus(listOffers.length)}
-                  <div className="mt-3">
+                  <div className="mt-2">
                     {pricesLoading ? <p className="py-8 text-center text-sm font-medium text-slate-500">Loading live prices…</p>
                       : listOffers.length === 0 ? emptyState(query || favOnly ? "No service matches your search/filter." : "No live offers available right now.")
                       : renderOfferRows(listOffers, {
