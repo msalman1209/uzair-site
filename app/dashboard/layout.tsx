@@ -190,7 +190,7 @@ function UserMenu() {
 }
 
 function LayoutInner({ children }: { children: React.ReactNode }) {
-  const { user, balance, notify, ready, backendMode, demoMode, siteConfig, soundEnabled, setSoundEnabled, theme, toggleTheme } = useStore();
+  const { user, balance, notify, ready, demoMode, siteConfig, soundEnabled, setSoundEnabled, theme, toggleTheme } = useStore();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -256,34 +256,38 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
   const renderSidebar = (isCollapsed: boolean) => (
     <div className="relative flex h-full flex-col overflow-hidden border-r border-slate-200/80 bg-white text-slate-600">
       <div className="pointer-events-none absolute -top-20 right-0 h-48 w-48 rounded-full bg-violet-300/20 blur-[80px]" />
-      <div className={`relative pb-2 pt-6 ${isCollapsed ? "px-3 [&>a>span:last-child]:hidden" : "px-5"}`}><Logo /></div>
+      <div className={`relative pb-1 pt-4 ${isCollapsed ? "px-3 [&>a>span:last-child]:hidden" : "px-5"}`}><Logo /></div>
       {!isCollapsed && (
-        <div className="relative mx-4 mt-5 overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-700 p-4 text-white shadow-glow">
-          <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-white/15 blur-2xl" />
-          <p className="relative text-xs font-semibold uppercase tracking-wider text-indigo-200">Wallet balance</p>
-          <p className="relative mt-1.5 font-display text-[1.7rem] font-bold leading-8 tracking-tight">{fmt(balance)}</p>
-          <Link href="/dashboard/wallet" className="relative mt-3.5 flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-indigo-700 shadow-sm transition hover:-translate-y-px hover:bg-indigo-50">
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-            Top up
-          </Link>
+        <div className="relative mx-3 mt-3 overflow-hidden rounded-xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-700 px-3.5 py-3 text-white shadow-glow">
+          <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-24 w-24 rounded-full bg-white/15 blur-2xl" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-indigo-200">Wallet balance</p>
+              <p className="mt-0.5 truncate font-display text-xl font-bold leading-6 tracking-tight">{fmt(balance)}</p>
+            </div>
+            <Link href="/dashboard/wallet" className="flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-indigo-700 shadow-sm transition hover:-translate-y-px hover:bg-indigo-50">
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+              Top up
+            </Link>
+          </div>
         </div>
       )}
-      <nav className="scroll-slim relative mt-6 flex-1 overflow-y-auto px-3 pb-2">
+      <nav className="scroll-slim relative mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-2">
         {sections.map((section) => (
-          <div key={section.title} className="mb-5">
+          <div key={section.title} className="mb-2.5 last:mb-1">
             {!isCollapsed && (
-              <p className="px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">{section.title}</p>
+              <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">{section.title}</p>
             )}
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {section.items.map((n) => {
-                const className = `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200 ${isCollapsed ? "justify-center !px-2" : ""} ${n.active ? "gradient-primary font-semibold text-white shadow-primary" : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"}`;
+                const className = `group flex items-center gap-2.5 rounded-lg px-3 py-1 text-sm leading-5 font-medium transition-all duration-200 ${isCollapsed ? "justify-center !px-2" : ""} ${n.active ? "gradient-primary font-semibold text-white shadow-primary" : "text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"}`;
                 const inner = (
                   <>
-                    <svg className={`h-5 w-5 shrink-0 ${n.active ? "text-white" : "text-slate-400 group-hover:text-indigo-600"}`} fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">{ICON_PATHS[n.icon]}</svg>
+                    <svg className={`h-[18px] w-[18px] shrink-0 ${n.active ? "text-white" : "text-slate-400 group-hover:text-indigo-600"}`} fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor">{ICON_PATHS[n.icon]}</svg>
                     {!isCollapsed && (
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate">{n.label}</span>
-                        {n.note && <span className={`block truncate text-[11px] font-normal ${n.active ? "text-indigo-100" : "text-slate-400"}`}>{n.note}</span>}
+                      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                        <span className="shrink-0">{n.label}</span>
+                        {n.note && <span title={n.note} className={`truncate text-[10px] font-normal ${n.active ? "text-indigo-100" : "text-slate-400"}`}>{n.note}</span>}
                       </span>
                     )}
                     {n.active && !isCollapsed && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-white" />}
@@ -301,30 +305,29 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
           </div>
         ))}
       </nav>
-      <div className="relative border-t border-slate-200/80 bg-slate-50/60 p-4">
-        <div className="flex items-center gap-3">
-          <span className="gradient-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold text-white shadow-sm">{user.name.charAt(0).toUpperCase()}</span>
+      <div className="relative border-t border-slate-200/80 bg-slate-50/60 px-3 py-2.5">
+        <div className={`flex items-center gap-2.5 ${isCollapsed ? "flex-col justify-center gap-1" : ""}`}>
+          <span className="gradient-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-display text-xs font-bold text-white shadow-sm">{user.name.charAt(0).toUpperCase()}</span>
           {!isCollapsed && (
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-slate-900">{user.name}</p>
-              <p className="truncate text-xs text-slate-400">{user.email}</p>
+              <p className="truncate text-[13px] font-semibold leading-4 text-slate-900">{user.name}</p>
+              <p className="truncate text-[11px] leading-4 text-slate-400">{user.email}</p>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={`hidden shrink-0 items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-medium text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-700 lg:flex ${isCollapsed ? "mt-2 w-full" : ""}`}
+            aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <svg className={`h-4 w-4 transition-transform ${isCollapsed ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
+            {!isCollapsed && <span className="sr-only">Collapse sidebar</span>}
+          </button>
         </div>
-        {!isCollapsed && (demoMode ? (
-          <p className="mt-3 text-[11px] leading-5 text-amber-600">Demo mode — fake data, not real accounts or numbers.</p>
-        ) : backendMode ? (
-          <p className="mt-3 text-[11px] leading-5 text-slate-400">Live catalog — services, countries, stock and prices refresh from the provider.</p>
-        ) : null)}
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          className="mt-3 hidden w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-500 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 lg:flex"
-          aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          <svg className={`h-4 w-4 transition-transform ${isCollapsed ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
-          {!isCollapsed && "Collapse sidebar"}
-        </button>
+        {!isCollapsed && demoMode && (
+          <p className="mt-1.5 truncate text-[11px] leading-4 text-amber-600" title="Demo mode — fake data, not real accounts or numbers.">Demo mode — fake data, not real accounts.</p>
+        )}
       </div>
     </div>
   );
@@ -383,7 +386,7 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
             {notify}
           </div>
         )}
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6">{children}</main>
       </div>
     </div>
   );
