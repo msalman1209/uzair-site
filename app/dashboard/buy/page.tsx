@@ -199,7 +199,12 @@ function PrefixPicker({ serverId, offer, demoMode, backendMode, selected, onChan
   );
 }
 
-function YourNumbersPanel({ activations, refresh, demoMode }: {
+/** Your Numbers as a right-side slide-in drawer (Muhammad's request):
+ *  not shown on the page; opens automatically after a buy, or via the
+ *  header "Your Numbers" button. Same content/actions as the old panel. */
+function YourNumbersDrawer({ open, onClose, activations, refresh, demoMode }: {
+  open: boolean;
+  onClose: () => void;
   activations: Activation[];
   refresh: () => Promise<void>;
   demoMode: boolean;
@@ -207,6 +212,7 @@ function YourNumbersPanel({ activations, refresh, demoMode }: {
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const received = activations.filter((a) => a.status === "received").length;
   const waiting = activations.filter((a) => a.status === "listening").length;
   const q = query.trim().toLowerCase();
@@ -225,74 +231,108 @@ function YourNumbersPanel({ activations, refresh, demoMode }: {
     : a.status === "cancelled" ? <span className="badge-red">Cancelled</span>
     : <span className="badge-slate">Expired</span>;
 
+  // Esc to close, body scroll lock, focus the close button on open.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open, onClose]);
+
   return (
-    <section className="card min-w-0 overflow-hidden xl:sticky xl:top-24" aria-label="Your numbers">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-5 py-4">
-        <div className="min-w-0">
-          <h2 className="section-title break-words">Your Numbers</h2>
-          <p className="mt-0.5 text-xs font-medium text-slate-500">
-            {received} received · {waiting} waiting{demoMode ? " · demo data" : ""}
-          </p>
+    <>
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className={`fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px] transition-opacity duration-300 ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}
+      />
+      <aside
+        role="dialog" aria-modal="true" aria-label="Your numbers" aria-hidden={!open}
+        className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col bg-white shadow-2xl transition-transform duration-300 ease-out ${open ? "translate-x-0" : "pointer-events-none translate-x-full"}`}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+          <div className="min-w-0">
+            <h2 className="section-title break-words">Your Numbers</h2>
+            <p className="mt-0.5 text-xs font-medium text-slate-500">
+              {received} received · {waiting} waiting{demoMode ? " · demo data" : ""}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button" disabled={refreshing}
+              onClick={async () => { setRefreshing(true); try { await refresh(); } finally { setRefreshing(false); } }}
+              className="btn-outline !px-3 !py-2 disabled:opacity-60"
+            >
+              <svg className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" /></svg>
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
+            <button
+              ref={closeRef} type="button" onClick={onClose} aria-label="Close your numbers"
+              className="btn-outline !px-2.5 !py-2"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2.2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+          </div>
         </div>
-        <button
-          type="button" disabled={refreshing}
-          onClick={async () => { setRefreshing(true); try { await refresh(); } finally { setRefreshing(false); } }}
-          className="btn-outline !px-3 !py-2 disabled:opacity-60"
-        >
-          <svg className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" /></svg>
-          {refreshing ? "Refreshing…" : "Refresh"}
-        </button>
-      </div>
-      <div className="p-4 sm:p-5">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your numbers…" className="input" aria-label="Search your numbers" />
-        {copied && <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/20">Copied: {copied}</p>}
-        {activations.length === 0 ? (
-          <div className="mt-4 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 p-6 text-center">
-            <p className="text-sm font-semibold text-slate-900">No numbers yet</p>
-            <p className="mt-1 text-sm text-slate-500">Buy a number on the left and it will appear here, listening for its SMS code.</p>
-          </div>
-        ) : (
-          <div className="scroll-slim mt-4 max-h-[32rem] min-w-0 overflow-auto">
-            <table className="w-full min-w-[480px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
-                  <th className="px-3 py-2.5 pr-3 font-semibold">Number</th>
-                  <th className="px-3 py-2.5 pr-3 font-semibold">Code</th>
-                  <th className="px-3 py-2.5 pr-3 font-semibold">Service</th>
-                  <th className="px-3 py-2.5 pr-3 font-semibold">Server</th>
-                  <th className="px-3 py-2.5 pr-3 font-semibold">Status</th>
-                  <th className="px-3 py-2.5 font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((a) => (
-                  <tr key={a.id} className="border-b border-slate-50 transition last:border-0 hover:bg-slate-50/60">
-                    <td className="px-3 py-3 pr-3 font-mono text-[13px] font-bold text-slate-900">{a.number}</td>
-                    <td className="px-3 py-3 pr-3 font-mono font-bold tracking-wide text-emerald-600">{a.code ?? "—"}</td>
-                    <td className="px-3 py-3 pr-3 font-medium text-slate-700">{a.service}</td>
-                    <td className="px-3 py-3 pr-3 text-xs text-slate-500">{a.serverName || serverById(a.server).name}</td>
-                    <td className="px-3 py-3 pr-3">{statusBadge(a)}</td>
-                    <td className="px-3 py-3">
-                      <div className="flex gap-1.5">
-                        <button type="button" onClick={() => copy(a.number, a.number)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-indigo-300 hover:text-indigo-700">Copy number</button>
-                        {a.code && <button type="button" onClick={() => copy(a.code!, a.code!)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-indigo-300 hover:text-indigo-700">Copy code</button>}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {shown.length === 0 && (
-                  <tr><td colSpan={6} className="py-6 text-center text-sm text-slate-500">No numbers match “{query}”.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <div className="mt-4 flex items-center justify-between text-sm">
+
+        <div className="border-b border-slate-100 px-5 py-3">
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your numbers…" className="input" aria-label="Search your numbers" />
+          {copied && <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/20">Copied: {copied}</p>}
+        </div>
+
+        <div className="scroll-slim min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {activations.length === 0 ? (
+            <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 p-6 text-center">
+              <p className="text-sm font-semibold text-slate-900">No numbers yet</p>
+              <p className="mt-1 text-sm text-slate-500">Buy a number and it will appear here, listening for its SMS code.</p>
+            </div>
+          ) : shown.length === 0 ? (
+            <p className="py-6 text-center text-sm text-slate-500">No numbers match “{query}”.</p>
+          ) : (
+            <ul className="space-y-2.5">
+              {shown.map((a) => (
+                <li key={a.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-all font-mono text-[15px] font-bold text-slate-900">{a.number}</span>
+                    <span className="shrink-0">{statusBadge(a)}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                    <span className="font-semibold text-slate-700">{a.service}</span>
+                    <span>{a.serverName || serverById(a.server).name}</span>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    {a.code ? (
+                      <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-mono text-base font-extrabold tracking-[0.2em] text-emerald-600 ring-1 ring-inset ring-emerald-600/20">{a.code}</span>
+                    ) : a.status === "listening" ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600">
+                        <span className="live-dot h-1.5 w-1.5 rounded-full bg-amber-500" /> Listening for SMS…
+                      </span>
+                    ) : (
+                      <span className="font-mono text-sm text-slate-400">—</span>
+                    )}
+                    <span className="flex shrink-0 gap-1.5">
+                      <button type="button" onClick={() => copy(a.number, a.number)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-indigo-300 hover:text-indigo-700">Copy number</button>
+                      {a.code && <button type="button" onClick={() => copy(a.code!, a.code!)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-indigo-300 hover:text-indigo-700">Copy code</button>}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3.5 text-sm">
           <span className="text-slate-400">Showing {shown.length} of {activations.length}</span>
           <Link href="/dashboard/numbers" className="font-semibold text-indigo-600 hover:text-indigo-700">My Numbers →</Link>
         </div>
-      </div>
-    </section>
+      </aside>
+    </>
   );
 }
 
@@ -331,6 +371,19 @@ function BuyInner() {
   const [checkingSpecific, setCheckingSpecific] = useState(false);
   const [areaPreference, setAreaPreference] = useState("");
   const [buying, setBuying] = useState(false);
+  const [numbersOpen, setNumbersOpen] = useState(false);
+  const [codeArrived, setCodeArrived] = useState(false);
+  const waitingCount = activations.filter((a) => a.status === "listening").length;
+  const receivedCount = activations.filter((a) => a.status === "received").length;
+  const prevReceivedRef = useRef<number | null>(null);
+  // Pulse the header button when a code lands while the drawer is closed.
+  useEffect(() => {
+    if (prevReceivedRef.current !== null && receivedCount > prevReceivedRef.current && !numbersOpen) {
+      setCodeArrived(true);
+    }
+    prevReceivedRef.current = receivedCount;
+  }, [receivedCount, numbersOpen]);
+  const openNumbers = useCallback(() => { setCodeArrived(false); setNumbersOpen(true); }, []);
   const [priceChangedMsg, setPriceChangedMsg] = useState("");
   // After a 409 price_changed, the server-quoted total the user has
   // reviewed; buying again with the same selection uses exactly it.
@@ -651,6 +704,7 @@ function BuyInner() {
           ? `Partially fulfilled: ${result.fulfilledQuantity} of ${result.requestedQuantity} numbers bought for ${fmt(result.chargedTotal)}. The rest could not be fulfilled — check Your Numbers.`
           : `${result.fulfilledQuantity} number${result.fulfilledQuantity === 1 ? "" : "s"} bought for ${fmt(result.chargedTotal)} — listening for SMS in Your Numbers.`,
       );
+      openNumbers();
       void refreshCatalog();
     } catch (e) {
       if (e instanceof ApiError && (e.code === "price_changed" || e.status === 409)) {
@@ -725,7 +779,7 @@ function BuyInner() {
     showServerBadge?: boolean;
   }) => (
     <div className="relative">
-      <div className="scroll-slim grid max-h-[24rem] grid-cols-1 gap-1.5 overflow-y-auto pb-1 pr-1 sm:grid-cols-2">
+      <div className="scroll-slim grid max-h-[24rem] grid-cols-1 gap-1.5 overflow-y-auto pb-1 pr-1 sm:grid-cols-2 xl:grid-cols-3">
         {list.slice(0, RENDER_LIMIT).map((o) => {
           const selected = opts.selectedIds.includes(offerKey(o));
           return (
@@ -844,7 +898,7 @@ function BuyInner() {
         {buying ? "Buying…" : pricesLoading ? "Loading prices…" : serverUnavailable ? "Temporarily unavailable" : total > 0 ? `Buy now — ${fmt(total)}` : "Select a service"}
       </button>
       <p className="mt-3 text-center text-xs leading-5 text-slate-400">
-        Numbers appear in Your Numbers on this page. No automatic refund — cancellation is subject to provider/server rules.
+        After buying, Your Numbers opens from the right with your number listening for its SMS code. No automatic refund — cancellation is subject to provider/server rules.
       </p>
     </div>
   );
@@ -856,7 +910,25 @@ function BuyInner() {
           <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">Buy Numbers</h1>
           <p className="hidden text-xs text-slate-500 sm:block">Live services, stock and prices — surcharges shown in the total.</p>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-[13px] font-bold text-indigo-500 shadow-sm">Balance {fmt(balance)}</span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button" onClick={openNumbers} aria-haspopup="dialog"
+            className="relative inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-[13px] font-bold text-indigo-600 shadow-sm transition hover:border-indigo-400 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" /></svg>
+            Your Numbers
+            {waitingCount > 0 && (
+              <span className="inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-amber-500 px-1 py-0.5 text-[11px] font-extrabold leading-none text-white" aria-label={`${waitingCount} waiting for SMS`}>{waitingCount}</span>
+            )}
+            {codeArrived && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-2.5 w-2.5" aria-label="A code arrived">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+              </span>
+            )}
+          </button>
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-[13px] font-bold text-indigo-500 shadow-sm">Balance {fmt(balance)}</span>
+        </div>
       </div>
 
       {/* Server selector — one compact row of tabs so services are visible immediately */}
@@ -899,7 +971,7 @@ function BuyInner() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid grid-cols-1 items-start gap-4">
         {/* Left: buy panel */}
         <section className="card min-w-0 p-4 sm:p-5" aria-label={`Buy on ${srv.name}`}>
           <div className="flex flex-row flex-wrap gap-2.5">
@@ -1345,7 +1417,7 @@ function BuyInner() {
                     Country — {activeGroup.serviceName}
                     <span className="ml-2 font-normal text-slate-400">{globalCountries.length} available for this service</span>
                   </p>
-                  <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
                     {globalCountries.map((c) => {
                       const from = Math.min(...c.offers.map((o) => o.price));
                       const stock = c.offers.reduce((s, o) => s + (o.stock ?? 0), 0);
@@ -1394,9 +1466,16 @@ function BuyInner() {
           )}
         </section>
 
-        {/* Right: live numbers */}
-        <YourNumbersPanel activations={activations} refresh={refresh} demoMode={demoMode} />
       </div>
+
+      {/* Your Numbers: right-side drawer, opens after a buy or via header button */}
+      <YourNumbersDrawer
+        open={numbersOpen}
+        onClose={() => setNumbersOpen(false)}
+        activations={activations}
+        refresh={refresh}
+        demoMode={demoMode}
+      />
     </div>
   );
 }
