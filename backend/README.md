@@ -94,7 +94,7 @@ npm run dev                        # http://localhost:3000
 | `APICC_FX_LIVE` | `1` (on) | Live CNY→USD FX: Frankfurter/ECB then open.er-api, ~4s timeout each, ~6h cache, stale-on-error. `0` forces the env rate only |
 | `SMS_PROVIDER_LTR1` / `_LTR2` / `_STR1` / `_STR2` / `_GLOBAL` | (empty) | Provider per Phase 1 server: `simulated` \| `icksms` \| `apicc`. Resolution: new var → legacy var → explicit `SMS_PROVIDER` → server default |
 | `SMS_PROVIDER_REAL_SIM` / `_API` / `_AREA_CODE` | (empty) | Legacy vars, still honoured: ltr2←REAL_SIM, ltr1←API, str1/str2←AREA_CODE |
-| `WALLET_USDT_TRC20_ADDRESS` / `WALLET_USDT_BEP20_ADDRESS` / `WALLET_USDC_BEP20_ADDRESS` / `WALLET_BTC_ADDRESS` / `WALLET_ETH_ADDRESS` / `WALLET_LTC_ADDRESS` / `WALLET_SOL_ADDRESS` | (empty) | Your own receiving addresses. All 8 wallet methods are listed; a crypto method is available only when its address is set. Card is always unavailable (not set up yet) |
+| `WALLET_USDT_BEP20_ADDRESS` / `WALLET_USDT_TRC20_ADDRESS` | (empty) | Your own USDT receiving addresses — USDT only is offered (BEP20 primary; TRC20 only when set, format-checked). Other WALLET_* vars are unused |
 | `ADMIN_API_KEY` | (empty) | Operator key for top-up approve/reject + pending queue + Providers admin. Until set, no top-up can be approved |
 | `DASHBOARD_BANNER_TEXT` | (empty) | Dashboard banner via `GET /api/site-config`; empty = hidden |
 | `SUPPORT_TELEGRAM_URL` | (empty) | Telegram support link via `GET /api/site-config`; empty = null |
@@ -151,14 +151,13 @@ GET  /api/wallet                    -> { balance,
                                          transactions: [{ id, type, amount, desc, detail, status: "completed", date }],
                                          topups: [{ id, amount, method, methodLabel, address, status, txRef, createdAt, confirmedAt }],
                                          history: [transactions + pending/rejected topups; confirmed topups once] }
-GET  /api/wallet/methods            -> { methods: [all 8: USDT_TRC20, USDT_BEP20, USDC_BEP20, BTC, ETH, LTC, SOL, CARD]
+GET  /api/wallet/methods            -> { methods: [USDT only: USDT_BEP20, + USDT_TRC20 when configured]
                                          each { id, label, asset, network, note, minAmount, eta,
                                                 address|null, configured, available, unavailableReason|null } }
 POST /api/wallet/topup              { amount, method }
                                     -> 201 { id, amount, method, methodLabel, address, status: "pending",
                                              exactAmount, autoDetect, expiresAt, note }
-                                       (configured crypto only; card rejected — not set up yet;
-                                        minimums USDT/USDC $1, LTC/SOL $2, BTC/ETH $5)
+                                       (USDT only — other methods rejected; minimum $1)
 POST /api/wallet/topup/:id/confirm  { txRef? } -> user submits "I have paid"; for auto-detect
                                        invoices this triggers an immediate chain check
 POST /api/wallet/topup/:id/approve  (X-Admin-Key) -> { id, status: "confirmed", amount, balance } — operator verified the payment
@@ -169,14 +168,12 @@ POST /api/wallet/check-payments     (X-Admin-Key) -> force one auto-detection pa
 GET  /api/wallet/topup/:id          -> top-up status (also drives auto-detection)
 ```
 
-Set the receiving addresses in `backend/.env` (`WALLET_USDT_TRC20_ADDRESS`,
-`WALLET_USDT_BEP20_ADDRESS`, `WALLET_USDC_BEP20_ADDRESS`, `WALLET_BTC_ADDRESS`,
-`WALLET_ETH_ADDRESS`, `WALLET_LTC_ADDRESS`, `WALLET_SOL_ADDRESS`) and the operator
-key (`ADMIN_API_KEY`). All 8 methods are listed; a crypto method is available only
-when its address is set (otherwise `address: null` + honest reason — never a demo
-address). Card is listed unavailable: card payments are not set up yet (no gateway).
+Set the USDT receiving addresses in `backend/.env`
+(`WALLET_USDT_BEP20_ADDRESS`, optionally `WALLET_USDT_TRC20_ADDRESS`) and the
+operator key (`ADMIN_API_KEY`). Only USDT is offered; TRC20 appears only when
+configured. Other `WALLET_*` vars are unused/ignored.
 
-**Automatic detection (USDT TRC20, USDT/USDC BEP20):** the invoice shows a
+**Automatic detection (USDT BEP20 + TRC20):** the invoice shows a
 unique exact amount (e.g. $10 → send 10.0037 USDT) to your own wallet; the
 watcher (`src/services/topupWatcher.ts`) polls TronGrid (optional
 `TRONGRID_API_KEY`) / public BSC RPC (`BSC_RPC_URL`, credit after

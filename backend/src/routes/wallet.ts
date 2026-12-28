@@ -3,7 +3,7 @@ import { TopUp, Transaction, getUserById, type TopupRow } from "../db";
 import { requireAdminKey, requireAuth, type AuthedRequest } from "../middleware/auth";
 import { badRequest, notFound, round2 } from "../utils";
 import {
-  CARD_UNAVAILABLE_REASON, getAllMethods, getMethod, isTopupMethod, methodLabel, normaliseMethod,
+  getAllMethods, getMethod, isOfferedMethod, isTopupMethod, methodLabel, normaliseMethod,
 } from "../services/payments";
 import {
   allocateExactAmount, checkPendingTopups, creditTopup, maybeCheckTopups,
@@ -79,7 +79,7 @@ router.get("/", requireAuth, async (req: AuthedRequest, res, next) => {
   }
 });
 
-/** All 8 deposit methods with honest availability (address only when set). */
+/** Offered deposit methods: USDT only (BEP20, + TRC20 when configured). */
 router.get("/methods", requireAuth, async (_req, res, next) => {
   try {
     res.json({ methods: getAllMethods() });
@@ -93,7 +93,7 @@ router.post("/topup", requireAuth, async (req: AuthedRequest, res, next) => {
     const { amount, method } = req.body || {};
     const m = isTopupMethod(method) ? method : normaliseMethod(String(method || ""));
     if (!m) throw badRequest("Unknown top-up method");
-    if (m === "CARD") throw badRequest(CARD_UNAVAILABLE_REASON);
+    if (!isOfferedMethod(m)) throw badRequest("Only USDT top-ups are accepted.");
     const info = getMethod(m);
     const value = Number(amount);
     if (!Number.isFinite(value) || value < info.minAmount)

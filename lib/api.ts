@@ -441,8 +441,21 @@ export interface ApiAdminProvider {
   baseUrl?: string;
 }
 
+export interface ApiWalletMethodAdminStatus {
+  id: string;
+  label: string;
+  network: string;
+  configured: boolean;
+  autoDetect: boolean;
+  addressMasked: string | null;
+  formatValid: boolean;
+  misconfigured: boolean;
+  reason: string | null;
+}
+
 export interface ApiAdminProviders {
   providers: ApiAdminProvider[];
+  walletMethods?: ApiWalletMethodAdminStatus[];
   servers: { server: string; provider: string; configured: boolean; real: boolean }[];
   pricing?: {
     markupPercent: number;

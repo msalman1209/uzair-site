@@ -16,6 +16,7 @@ import siteConfigRoutes from "./routes/siteConfig";
 import { providerStatusPerServer } from "./providers/registry";
 import { requireAuth } from "./middleware/auth";
 import { startTopupWatcher } from "./services/topupWatcher";
+import { logWalletAddressWarnings } from "./services/payments";
 
 // NOTE: importing this module has no side effects — it only builds the
 // Express app. Nothing connects to MongoDB and nothing listens here, so a
@@ -104,6 +105,7 @@ export async function startServer() {
   await connectDb();
   // Automatic top-up detection interval (standalone backend only;
   // serverless relies on opportunistic checks + the cron endpoint).
+  logWalletAddressWarnings();
   startTopupWatcher();
   console.log(`[backend] Database: MongoDB ${maskMongoUri(config.mongodbUri)}`);
   app.listen(config.port, () => {

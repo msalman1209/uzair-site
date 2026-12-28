@@ -115,7 +115,7 @@ export default function Wallet() {
               <span className="badge-emerald"><span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" /> Active</span>
             </div>
             <p className="mt-3 font-display text-4xl font-extrabold tabular-nums tracking-tight text-slate-900">{fmt(balance)}</p>
-            <p className="mt-2 text-sm leading-6 text-slate-500">USDT (TRC20/BEP20) and USDC (BEP20) deposits are detected automatically and credited once confirmed. Other methods are credited after operator verification.</p>
+            <p className="mt-2 text-sm leading-6 text-slate-500">USDT deposits are detected automatically and credited to your balance once the payment confirms on-chain.</p>
             {demoMode && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">Demo mode — fake data, top-ups are simulated.</p>}
             {!backendMode && !demoMode && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">Server unavailable — please try again in a few minutes.</p>}
           </div>
@@ -217,7 +217,7 @@ export default function Wallet() {
                         className={`rounded-2xl border p-4 text-left shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${method?.id === m.id && !disabled ? "border-indigo-600 bg-slate-50 ring-2 ring-indigo-600/20" : "border-slate-200 bg-white hover:-translate-y-px hover:border-indigo-300 hover:shadow-md"} ${disabled ? "cursor-not-allowed opacity-60" : ""}`}>
                         <span className="flex items-center justify-between gap-2">
                           <span className="text-sm font-bold text-slate-900">{m.label}</span>
-                          {disabled ? <span className="badge-slate">{m.id === "CARD" ? "Coming soon" : "Unavailable"}</span> : method?.id === m.id ? <span className="badge-indigo">Selected</span> : m.autoDetect ? <span className="badge-emerald">Automatic</span> : null}
+                          {disabled ? <span className="badge-slate">Unavailable</span> : method?.id === m.id ? <span className="badge-indigo">Selected</span> : m.autoDetect ? <span className="badge-emerald">Automatic</span> : null}
                         </span>
                         <span className="mt-1 block text-xs leading-5 text-slate-500">Min {fmt(m.minAmount)} · {m.eta}{m.network ? ` · ${m.network}` : ""}</span>
                         {disabled && m.unavailableReason && <span className="mt-1 block text-xs leading-5 text-amber-700">{m.unavailableReason}</span>}

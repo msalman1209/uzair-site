@@ -27,7 +27,7 @@ Object.assign(process.env, {
   APICC_FX_LIVE: "0",
   ICKSMS_API_KEY: "",
   APICC_API_KEY: "",
-  WALLET_USDT_TRC20_ADDRESS: "TTestFakeAddressForPhase2Only123",
+  WALLET_USDT_TRC20_ADDRESS: "TPhase2FakeAddress1111111111111111",
   WALLET_USDT_BEP20_ADDRESS: "",
   WALLET_USDC_BEP20_ADDRESS: "",
   WALLET_BTC_ADDRESS: "",
@@ -120,41 +120,33 @@ await test("publicUser has notifications + twoFactorEnabled=false", async () => 
   expect(main.user.twoFactorEnabled === false, JSON.stringify(main.user));
 });
 
-// --- Wallet methods gating / mins / card ---
-await test("wallet methods lists all 8 with honest availability", async () => {
+// --- Wallet methods: USDT only (2026-12-28) ---
+await test("wallet methods lists USDT only (TRC20 configured, BEP20 empty hidden)", async () => {
   const r = await req("/api/wallet/methods", { token: main.token });
-  expect(r.status === 200 && r.json.methods.length === 8, r.text);
-  const byId = Object.fromEntries(r.json.methods.map((m) => [m.id, m]));
-  expect(byId.USDT_TRC20.available && byId.USDT_TRC20.configured && byId.USDT_TRC20.address, "trc20 available");
-  for (const id of ["USDT_BEP20", "USDC_BEP20", "BTC", "ETH", "LTC", "SOL"]) {
-    expect(byId[id].available === false && byId[id].configured === false && byId[id].address === null, `${id} unavailable`);
-    expect(byId[id].unavailableReason, `${id} reason`);
-  }
-  expect(byId.CARD.available === false && /not set up|coming soon/i.test(byId.CARD.unavailableReason), "card reason");
-  expect(byId.USDT_TRC20.minAmount === 1 && byId.BTC.minAmount === 5 && byId.ETH.minAmount === 5, "mins stable/btc/eth");
-  expect(byId.LTC.minAmount === 2 && byId.SOL.minAmount === 2 && byId.USDC_BEP20.minAmount === 1, "mins ltc/sol/usdc");
-  for (const m of r.json.methods) {
-    expect(m.label && m.asset && m.network && m.note && m.eta, `method fields ${m.id}`);
+  expect(r.status === 200 && r.json.methods.length === 1, r.text);
+  const m = r.json.methods[0];
+  expect(m.id === "USDT_TRC20" && m.available && m.configured && m.address, "trc20 available");
+  expect(m.minAmount === 1 && m.label && m.asset && m.network && m.note && m.eta, "method fields");
+  for (const id of ["USDC_BEP20", "BTC", "ETH", "LTC", "SOL", "CARD"]) {
+    expect(!r.json.methods.some((x) => x.id === id), `${id} must not be listed`);
   }
 });
 
-await test("topup rejects card, unconfigured method, and below-min amounts", async () => {
-  const card = await req("/api/wallet/topup", { method: "POST", token: main.token, body: { amount: 10, method: "CARD" } });
-  expect(card.status === 400 && /card/i.test(card.json.error), `card ${card.status} ${card.text}`);
-  const btc = await req("/api/wallet/topup", { method: "POST", token: main.token, body: { amount: 10, method: "BTC" } });
-  expect(btc.status === 400 && /not set up/i.test(btc.json.error), `btc ${btc.status} ${btc.text}`);
+await test("topup rejects non-USDT methods and below-min amounts", async () => {
+  for (const method of ["CARD", "BTC", "USDC_BEP20", "LTC", "SOL", "ETH"]) {
+    const r = await req("/api/wallet/topup", { method: "POST", token: main.token, body: { amount: 10, method } });
+    expect(r.status === 400 && /only usdt/i.test(r.json.error), `${method} ${r.status} ${r.text}`);
+  }
   const low = await req("/api/wallet/topup", { method: "POST", token: main.token, body: { amount: 0.5, method: "USDT_TRC20" } });
   expect(low.status === 400 && /at least/i.test(low.json.error), `low ${low.status} ${low.text}`);
-  const lowBtc = await req("/api/wallet/topup", { method: "POST", token: main.token, body: { amount: 1, method: "BTC" } });
-  expect(lowBtc.status === 400 && /at least \$5/i.test(lowBtc.json.error), `lowBtc ${lowBtc.text}`);
 });
 
 await test("configuring a BEP20 address makes that method available", async () => {
-  config.walletUsdtBep20Address = "0xFakeBep20AddressForPhase2";
+  config.walletUsdtBep20Address = "0x2222222222222222222222222222222222222222";
   try {
     const r = await req("/api/wallet/methods", { token: main.token });
     const bep = r.json.methods.find((m) => m.id === "USDT_BEP20");
-    expect(bep.available && bep.address === "0xFakeBep20AddressForPhase2", JSON.stringify(bep));
+    expect(bep.available && bep.address === "0x2222222222222222222222222222222222222222", JSON.stringify(bep));
     const top = await req("/api/wallet/topup", { method: "POST", token: main.token, body: { amount: 2, method: "USDT_BEP20" } });
     expect(top.status === 201 && top.json.methodLabel === "USDT (BEP20)", top.text);
   } finally {

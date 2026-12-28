@@ -7,10 +7,12 @@
  * once the transfer confirms. Wrong amount / expired / other methods stay
  * on manual operator verification — approval is then the credit step.
  *
- * All 8 methods are always listed (nextpva parity) with honest
- * availability: crypto is available only when its address env var is set;
- * CARD is listed but unavailable (no gateway — coming soon) and card
- * top-ups are rejected honestly.
+ * ONLY USDT is offered (Muhammad, 2026-12-28: "sirf USDT laga do, baqi
+ * remove kar do" — the receiving addresses came from his client, all
+ * BEP20). USDT BEP20 is the primary method; USDT TRC20 appears only
+ * when its address is configured. USDC/BTC/ETH/LTC/SOL/Card are NOT
+ * listed and cannot be selected, even if their env addresses exist.
+ * The generic per-network format validation below stays for safety.
  */
 import { config } from "../config";
 
@@ -54,17 +56,128 @@ const METHOD_META: Record<TopupMethod, MethodMeta> = {
 };
 
 export const TOPUP_METHODS = Object.keys(METHOD_META) as TopupMethod[];
+
+/** Methods actually offered to users: USDT only (BEP20 primary). */
+export const OFFERED_METHODS: TopupMethod[] = ["USDT_BEP20", "USDT_TRC20"];
+export const isOfferedMethod = (m: TopupMethod): boolean => OFFERED_METHODS.includes(m);
 export const CARD_UNAVAILABLE_REASON = "Card payments are not set up yet — coming soon.";
 
 /** Methods the blockchain watcher can auto-detect (phase 1). */
-export const AUTO_DETECT_METHODS: TopupMethod[] = ["USDT_TRC20", "USDT_BEP20", "USDC_BEP20"];
+export const AUTO_DETECT_METHODS: TopupMethod[] = ["USDT_TRC20", "USDT_BEP20"];
 
-/** Address shape check — auto-detection only runs for plausible real
- *  addresses, so a malformed/fake env address never triggers chain calls. */
+/**
+ * Address FORMAT validation per network (shape only — not a checksum or
+ * ownership proof). A configured address that fails its network's format
+ * is treated as misconfigured: the method is NOT offered to users (same
+ * as unconfigured) and is flagged in the admin view. This guards the
+ * classic funds-loss mistake of pasting one chain's address into another
+ * chain's env var — e.g. an EVM 0x… address (correct for USDT/USDC
+ * BEP20 and ETH, which may share one address) set as the LTC or SOL
+ * address, where customer funds sent there would be unrecoverable.
+ */
+const BASE58 = "[1-9A-HJ-NP-Za-km-z]";
+const BECH32 = "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]";
+const ADDRESS_FORMATS: Partial<Record<TopupMethod, { re: RegExp; expected: string }>> = {
+  USDT_TRC20: { re: new RegExp(`^T${BASE58}{33}$`), expected: "a Tron address starting with T (34 characters)" },
+  USDT_BEP20: { re: /^0x[0-9a-fA-F]{40}$/, expected: "an EVM address (0x + 40 hex characters)" },
+  USDC_BEP20: { re: /^0x[0-9a-fA-F]{40}$/, expected: "an EVM address (0x + 40 hex characters)" },
+  ETH: { re: /^0x[0-9a-fA-F]{40}$/, expected: "an EVM address (0x + 40 hex characters)" },
+  BTC: {
+    re: new RegExp(`^(bc1${BECH32}{11,71}|[13]${BASE58}{25,39})$`),
+    expected: "a Bitcoin address (bc1…, 1… or 3…)",
+  },
+  LTC: {
+    re: new RegExp(`^(ltc1${BECH32}{11,71}|[LM]${BASE58}{26,39})$`),
+    expected: "a Litecoin address (ltc1…, L… or M…)",
+  },
+  SOL: { re: new RegExp(`^${BASE58}{32,44}$`), expected: "a Solana address (32-44 base58 characters, no 0x prefix)" },
+};
+
+export interface AddressValidation {
+  valid: boolean;
+  /** Human reason when invalid; null when valid or no address set. */
+  reason: string | null;
+}
+
+export function validateAddress(m: TopupMethod, address: string): AddressValidation {
+  const fmt = ADDRESS_FORMATS[m];
+  if (!fmt || !address) return { valid: false, reason: null };
+  if (fmt.re.test(address)) return { valid: true, reason: null };
+  const looksEvm = /^0x[0-9a-fA-F]{40}$/.test(address);
+  return {
+    valid: false,
+    reason:
+      `${METHOD_META[m].label} address must be ${fmt.expected}` +
+      (looksEvm && m !== "ETH"
+        ? " — the configured value is an EVM (0x…) address, which belongs to BEP20/ETH; funds sent to it on this network would be lost."
+        : "."),
+  };
+}
+
+/** Back-compat shape check used by auto-detect gating. */
 export function isPlausibleAddress(m: TopupMethod, address: string): boolean {
-  if (m === "USDT_TRC20") return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address);
-  if (m === "USDT_BEP20" || m === "USDC_BEP20") return /^0x[0-9a-fA-F]{40}$/.test(address);
-  return address.length > 0;
+  return validateAddress(m, address).valid;
+}
+
+/** Mask an address for logs/admin display: 0x33cc…a66b style. */
+export function maskAddress(address: string): string {
+  if (address.length <= 12) return address ? `${address.slice(0, 2)}…` : "";
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
+/** Startup warnings for misconfigured wallet addresses (masked only). */
+export function walletAddressWarnings(): string[] {
+  const out: string[] = [];
+  for (const m of OFFERED_METHODS) {
+    const address = METHOD_META[m].address();
+    if (!address) continue;
+    const v = validateAddress(m, address);
+    if (!v.valid) {
+      out.push(
+        `[backend] WARNING: ${m} wallet address ${maskAddress(address)} is misconfigured — ${v.reason} ` +
+          `This method is hidden from users until the address is fixed in backend/.env.`,
+      );
+    }
+  }
+  return out;
+}
+
+export function logWalletAddressWarnings(): void {
+  for (const w of walletAddressWarnings()) console.warn(w);
+}
+
+export interface WalletMethodAdminStatus {
+  id: TopupMethod;
+  label: string;
+  network: string;
+  configured: boolean;
+  autoDetect: boolean;
+  /** Masked only — the full address never leaves via this endpoint. */
+  addressMasked: string | null;
+  formatValid: boolean;
+  misconfigured: boolean;
+  reason: string | null;
+}
+
+/** Operator view of wallet methods (admin Providers endpoint/page). */
+export function getWalletMethodsAdminStatus(): WalletMethodAdminStatus[] {
+  return OFFERED_METHODS.map((m) => {
+    const meta = METHOD_META[m];
+    const address = meta.address();
+    const configured = address.length > 0;
+    const v = validateAddress(m, address);
+    return {
+      id: m,
+      label: meta.label,
+      network: meta.network,
+      configured,
+      autoDetect: configured && v.valid && autoDetectEnabled(m, address),
+      addressMasked: configured ? maskAddress(address) : null,
+      formatValid: configured && v.valid,
+      misconfigured: configured && !v.valid,
+      reason: configured && !v.valid ? v.reason : null,
+    };
+  });
 }
 
 /** Auto-credit active for this method right now? */
@@ -88,8 +201,13 @@ export function methodLabel(m: string): string {
 
 export function getMethod(m: TopupMethod): TopupMethodInfo {
   const meta = METHOD_META[m];
-  const address = meta.address() || null;
-  const configured = m !== "CARD" && address !== null;
+  const rawAddress = meta.address() || null;
+  // A misconfigured (wrong-format) address is never shown to users and
+  // the method is not offered — same as unconfigured. The operator sees
+  // the reason in the admin Providers view / startup warning.
+  const formatValid = rawAddress !== null && validateAddress(m, rawAddress).valid;
+  const address = isOfferedMethod(m) && formatValid ? rawAddress : null;
+  const configured = address !== null;
   const autoDetect = configured && autoDetectEnabled(m, address);
   return {
     id: m, label: meta.label, asset: meta.asset, network: meta.network,
@@ -102,16 +220,24 @@ export function getMethod(m: TopupMethod): TopupMethodInfo {
     configured, available: configured,
     unavailableReason: configured
       ? null
-      : m === "CARD"
-        ? CARD_UNAVAILABLE_REASON
+      : !isOfferedMethod(m)
+        ? "Only USDT top-ups are accepted."
         : `${meta.label} top-ups are not set up yet — the operator has not added a receiving address for it.`,
     autoDetect,
   };
 }
 
-/** All 8 methods with honest availability (GET /api/wallet/methods). */
+/**
+ * Offered methods for GET /api/wallet/methods: USDT only. TRC20 appears
+ * only when configured (valid address); BEP20 is always listed so the
+ * UI can honestly show it as not set up yet when its address is empty.
+ */
 export function getAllMethods(): TopupMethodInfo[] {
-  return TOPUP_METHODS.map(getMethod);
+  const methods = OFFERED_METHODS.map(getMethod).filter(
+    (m) => m.available || m.id === "USDT_BEP20",
+  );
+  // If BEP20 is unconfigured but TRC20 works, don't show a dead BEP20.
+  return methods.some((m) => m.available) ? methods.filter((m) => m.available) : methods;
 }
 
 /** Only methods with a real receiving address configured. */

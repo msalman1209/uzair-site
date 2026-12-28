@@ -29,10 +29,10 @@ Object.assign(process.env, {
   WALLET_USDT_TRC20_ADDRESS: TRC20_ADDR,
   WALLET_USDT_BEP20_ADDRESS: BEP20_ADDR,
   WALLET_USDC_BEP20_ADDRESS: BEP20_ADDR,
-  WALLET_BTC_ADDRESS: "bc1qtestfakeaddressforautotopup",
-  WALLET_ETH_ADDRESS: "",
-  WALLET_LTC_ADDRESS: "",
-  WALLET_SOL_ADDRESS: "",
+  WALLET_BTC_ADDRESS: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+  WALLET_ETH_ADDRESS: BEP20_ADDR,
+  WALLET_LTC_ADDRESS: BEP20_ADDR,
+  WALLET_SOL_ADDRESS: BEP20_ADDR,
   ADMIN_API_KEY: "topup-auto-test-admin",
   TOPUP_AUTO_DETECT: "1",
   TOPUP_EXPIRY_MINUTES: "120",
@@ -112,14 +112,12 @@ await test("auto invoice gets unique exact amount + expiry, second differs", asy
   user.invoiceB = b.json;
 });
 
-await test("methods list marks auto-detect honestly (TRC20/BEP20 yes, BTC manual)", async () => {
+await test("methods list is USDT only, both auto-detect", async () => {
   const r = await req("/api/wallet/methods", { token: user.token });
+  expect(r.json.methods.map((m) => m.id).join(",") === "USDT_BEP20,USDT_TRC20", r.text);
   const byId = Object.fromEntries(r.json.methods.map((m) => [m.id, m]));
   expect(byId.USDT_TRC20.autoDetect === true, JSON.stringify(byId.USDT_TRC20));
   expect(byId.USDT_BEP20.autoDetect === true, JSON.stringify(byId.USDT_BEP20));
-  expect(byId.BTC.autoDetect === false, JSON.stringify(byId.BTC));
-  const btc = await req("/api/wallet/topup", { method: "POST", token: user.token, body: { amount: 10, method: "BTC" } });
-  expect(btc.json.autoDetect === false && btc.json.exactAmount === null, JSON.stringify(btc.json));
 });
 
 await test("wrong amount transfer does not auto-credit", async () => {
@@ -288,6 +286,91 @@ await test("TronGrid fetcher parsing via mocked HTTP (confirmed flag + 6dp value
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+
+const payments = await import("../src/services/payments.ts");
+
+await test("address format matrix per network (0x for LTC/SOL rejected)", async () => {
+  const v = (m, a) => payments.validateAddress(m, a).valid;
+  const evm = "0x33cc5a5853ba841e7de72bc5f2680fd4cc78a66b";
+  expect(v("USDT_BEP20", evm) && v("USDC_BEP20", evm) && v("ETH", evm), "EVM ok");
+  expect(!v("LTC", evm) && !v("SOL", evm) && !v("BTC", evm) && !v("USDT_TRC20", evm), "0x rejected elsewhere");
+  expect(v("USDT_TRC20", TRC20_ADDR) && !v("USDT_TRC20", "TTestFakeAddressForSmokeOnly123"), "TRC20 shape");
+  expect(v("BTC", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"), "BTC bech32");
+  expect(v("BTC", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"), "BTC legacy 1");
+  expect(v("BTC", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy"), "BTC legacy 3");
+  expect(!v("BTC", "bc1qtestfakeaddressforautotopup"), "BTC bad bech32 charset");
+  expect(v("LTC", "ltc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"), "LTC bech32");
+  expect(v("LTC", "LVg2kJoFNg45Nbpy53h7Fe1wKyeXVRhZqY"), "LTC L");
+  expect(v("LTC", "MZ3X7n8m2kqJ5vR4tY6wP9sD1fG3hK5jL7"), "LTC M shape");
+  expect(v("SOL", "4Nd1mPzK8vQ2xR7tY3wS6dF9gH2jK5LM8nB3vC6xZ1a"), "SOL base58");
+  expect(!v("SOL", "0OIl111111111111111111111111111111"), "SOL non-base58");
+  expect(!v("USDT_BEP20", "0x1234"), "short EVM rejected");
+  const reason = payments.validateAddress("LTC", evm).reason;
+  expect(/EVM/.test(reason) && /lost/.test(reason), reason);
+  expect(payments.maskAddress(evm) === "0x33cc…a66b", payments.maskAddress(evm));
+});
+
+await test("non-USDT methods not offered even when env addresses exist", async () => {
+  const r = await req("/api/wallet/methods", { token: user.token });
+  for (const id of ["USDC_BEP20", "BTC", "ETH", "LTC", "SOL", "CARD"]) {
+    expect(!r.json.methods.some((m) => m.id === id), `${id} listed`);
+    const t = await req("/api/wallet/topup", { method: "POST", token: user.token, body: { amount: 10, method: id } });
+    expect(t.status === 400 && /only usdt/i.test(t.json.error), `${id} topup: ${t.text}`);
+  }
+  const byId = Object.fromEntries(r.json.methods.map((m) => [m.id, m]));
+  expect(byId.USDT_BEP20.available && byId.USDT_BEP20.address === BEP20_ADDR, "USDT BEP20 offered");
+});
+
+await test("admin wallet status: USDT only, masked, no full address", async () => {
+  const r = await req("/api/providers/admin", { adminKey });
+  expect(r.status === 200, r.text);
+  expect(r.json.walletMethods.map((m) => m.id).join(",") === "USDT_BEP20,USDT_TRC20", r.text);
+  const byId = Object.fromEntries(r.json.walletMethods.map((m) => [m.id, m]));
+  expect(byId.USDT_BEP20.formatValid && byId.USDT_BEP20.autoDetect, "USDT BEP20 auto");
+  expect(byId.USDT_BEP20.addressMasked === "0x1111…1111", JSON.stringify(byId.USDT_BEP20));
+  expect(byId.USDT_TRC20.formatValid && byId.USDT_TRC20.autoDetect, "USDT TRC20 auto");
+  expect(!r.text.includes(BEP20_ADDR) && !r.text.includes(TRC20_ADDR), "full address leaked in admin payload");
+  expect(payments.walletAddressWarnings().length === 0, "no warnings for valid USDT / ignored non-USDT env");
+});
+
+await test("BEP20 default fetcher uses per-token contract, 18 decimals both", async () => {
+  const seen = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    let result;
+    if (body.method === "eth_blockNumber") result = "0x3e8";
+    else {
+      seen.push(body.params[0].address);
+      const units = watcher.exactToUnits4("10.0037");
+      result = [{
+        transactionHash: "0xusdc-tx", blockNumber: "0x3d0",
+        data: "0x" + (units * 10n ** 14n).toString(16),
+        topics: ["0xtopic", "0xfrom", "0x" + BEP20_ADDR.slice(2).padStart(64, "0")],
+      }];
+    }
+    return { ok: true, json: async () => ({ jsonrpc: "2.0", id: 1, result }) };
+  };
+  try {
+    const usdt = await watcher.defaultTransferFetcher("USDT_BEP20", BEP20_ADDR, Date.now() - 3600e3);
+    const usdc = await watcher.defaultTransferFetcher("USDC_BEP20", BEP20_ADDR, Date.now() - 3600e3);
+    expect(seen[0] === "0x55d398326f99059fF775485246999027B3197955", `USDT contract ${seen[0]}`);
+    expect(seen[1] === "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", `USDC contract ${seen[1]}`);
+    expect(usdt[0].units4 === watcher.exactToUnits4("10.0037"), "USDT 18dp scaling");
+    expect(usdc[0].units4 === watcher.exactToUnits4("10.0037"), "USDC 18dp scaling");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await test("USDT BEP20 payment auto-credits the invoice", async () => {
+  const u = await req("/api/wallet/topup", { method: "POST", token: user.token, body: { amount: 4, method: "USDT_BEP20" } });
+  expect(u.json.autoDetect, u.text);
+  const tr = { txHash: "0xusdt-only", to: BEP20_ADDR, units4: watcher.exactToUnits4(u.json.exactAmount), timestampMs: Date.now(), confirmations: 20, confirmed: true };
+  const s = await watcher.checkPendingTopups({ force: true, fetcher: async (method) => (method === "USDT_BEP20" ? [tr] : []) });
+  expect(s.credited === 1, JSON.stringify(s));
+  expect((await TopUp.findOne({ id: u.json.id }).lean()).status === "confirmed", "USDT invoice credited");
+  expect((await balanceOf(user.user.id)) === 39, "balance not 39");
 });
 
 console.log(`\nTop-up auto-detect tests: ${passed} passed, ${failed} failed`);

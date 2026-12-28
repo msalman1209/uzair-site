@@ -365,6 +365,41 @@ export default function ProvidersPage() {
             </section>
           )}
 
+          {data.walletMethods && (
+            <section className="card overflow-hidden" aria-label="Wallet top-up methods">
+              <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
+                <h2 className="section-title">Wallet top-up methods</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  USDT receiving addresses from backend/.env (masked). Only USDT is offered;
+                  a wrong-format address is hidden from users until fixed.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-sm">
+                  <thead><tr className="border-b border-slate-100 bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+                    <th className="px-5 py-3 font-semibold">Method</th><th className="px-5 py-3 font-semibold">Address</th>
+                    <th className="px-5 py-3 font-semibold">Format</th><th className="px-5 py-3 font-semibold">Auto-detect</th>
+                  </tr></thead>
+                  <tbody>
+                    {data.walletMethods.map((m) => (
+                      <tr key={m.id} className="border-b border-slate-50 last:border-0">
+                        <td className="px-5 py-3.5 font-semibold text-slate-900">{m.label}<span className="block text-xs font-medium text-slate-400">{m.network}</span></td>
+                        <td className="px-5 py-3 font-mono text-xs text-slate-500">{m.addressMasked ?? "Not configured"}</td>
+                        <td className="px-5 py-3">
+                          {!m.configured ? <span className="badge-slate">Not set</span>
+                            : m.misconfigured ? <span className="badge-red">Misconfigured</span>
+                            : <span className="badge-emerald">OK</span>}
+                          {m.misconfigured && m.reason && <span className="mt-1 block max-w-md text-xs font-medium text-red-600">{m.reason}</span>}
+                        </td>
+                        <td className="px-5 py-3">{m.autoDetect ? <span className="badge-emerald">Automatic</span> : <span className="badge-slate">Manual</span>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           <section className="card overflow-hidden" aria-label="Pending top-ups">
             <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
               <h2 className="section-title">Pending top-ups</h2>

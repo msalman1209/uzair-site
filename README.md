@@ -46,9 +46,10 @@ Original implementation — copy is paraphrased, not copied wholesale from the l
     numbers), copy number/code/API link,
     simulated SMS code arriving ~7 seconds after purchase (or via
     "Simulate incoming SMS"), cancel & refund where the server rules allow it.
-  - **Wallet** — top-up modal (USDT TRC20 / BTC / ETH
-    to your own configured receiving address; "I have paid" only submits the
-    payment for verification — the balance is credited after you approve it),
+  - **Wallet** — USDT-only top-up (BEP20, + TRC20 when configured) to your
+    own receiving address, auto-detected on-chain and credited on
+    confirmation (unique exact amount; wrong/late payments go to the manual
+    admin queue),
     transaction history. New accounts start at $0.00.
   - **API Access** — generate / show / copy / regenerate an API key, curl example,
     per-number API links.
@@ -135,10 +136,9 @@ A separate Express + TypeScript backend lives in `backend/` — see
   only, never provider cost), per-number `/a/<token>` links, TOTP 2FA,
   sign-out-everywhere, soft account deletion, SMTP password reset (honest
   503 until SMTP env is set), and 5% referral commission with per-purchase
-  history credited when a referred user buys. Wallet lists all 8 top-up
-  methods (USDT TRC20/BEP20, USDC BEP20, BTC, ETH, LTC, SOL, Card); crypto
-  is available only when its `WALLET_*_ADDRESS` env is set, and Card stays
-  unavailable (not set up yet — no gateway).
+  history credited when a referred user buys. Wallet top-ups are USDT only
+  (BEP20 primary; TRC20 shown only when its address is set), auto-detected
+  on-chain and credited on confirmation.
 - **Providers section (`/dashboard/providers`)** — admin-only sidebar page
   guarded by `ADMIN_API_KEY` (kept only in browser session storage). It shows
   Simulated, icksms (live USDT balance only when `ICKSMS_API_KEY` is configured)
@@ -199,9 +199,9 @@ whole site deploys as **one Vercel project** — no separate backend server.
      | `PRICE_MARKUP_PERCENT` | Customer markup over live provider cost (default `20`) |
      | `APICC_CNY_USD_RATE` | Fallback CNY→USD rate for api.cc prices (default `0.14`; keep current) |
      | `APICC_FX_LIVE` | Enable live CNY→USD fetching (Frankfurter/ECB → Open ER API → stale last-good → `APICC_CNY_USD_RATE` fallback) |
-     | `WALLET_USDT_TRC20_ADDRESS` (+ `WALLET_USDT_BEP20_ADDRESS`, `WALLET_USDC_BEP20_ADDRESS`, `WALLET_BTC_ADDRESS`, `WALLET_ETH_ADDRESS`, `WALLET_LTC_ADDRESS`, `WALLET_SOL_ADDRESS`) | Your own crypto receiving addresses; a method is available only when its address is set (Card is not set up yet) |
+     | `WALLET_USDT_TRC20_ADDRESS` (+ `WALLET_USDT_BEP20_ADDRESS`) | Your own USDT receiving addresses — USDT only is offered (BEP20 primary, TRC20 when set); other WALLET_* vars are unused |
      | `ADMIN_API_KEY` | Operator key for approving/rejecting top-ups after you verify payment |
-     | `TOPUP_AUTO_DETECT` | Automatic top-up detection for USDT TRC20 + USDT/USDC BEP20 (unique exact amount + blockchain polling, credited on confirmation; default on, `0` = manual only). Optional: `TOPUP_EXPIRY_MINUTES` (120), `TOPUP_POLL_SECONDS` (20), `TRONGRID_API_KEY`, `BSC_RPC_URL`, `BEP20_CONFIRMATIONS` (15). On Vercel, cron-ping `POST /api/wallet/check-payments` (X-Admin-Key) every minute |
+     | `TOPUP_AUTO_DETECT` | Automatic top-up detection for USDT BEP20 + TRC20 (unique exact amount + blockchain polling, credited on confirmation; default on, `0` = manual only). Optional: `TOPUP_EXPIRY_MINUTES` (120), `TOPUP_POLL_SECONDS` (20), `TRONGRID_API_KEY`, `BSC_RPC_URL`, `BEP20_CONFIRMATIONS` (15). On Vercel, cron-ping `POST /api/wallet/check-payments` (X-Admin-Key) every minute |
      | `DASHBOARD_BANNER_TEXT` | Dashboard banner text (empty/unset = hidden) |
      | `SUPPORT_TELEGRAM_URL` | Telegram support link (unset = none shown) |
      | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Password-reset email; all of host/user/pass/from required, otherwise forgot-password honestly returns 503 |

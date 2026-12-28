@@ -4,6 +4,7 @@ import { requireAdminKey, requireAuth } from "../middleware/auth";
 import { listProviders, providerStatusPerServer, resolveProvider } from "../providers/registry";
 import type { NumberProvider } from "../providers/types";
 import { apiccFx } from "../services/fx";
+import { getWalletMethodsAdminStatus } from "../services/payments";
 
 /**
  * Provider status.
@@ -107,6 +108,9 @@ router.get("/admin", requireAdminKey, async (_req, res) => {
       },
     ],
     servers: providerStatusPerServer(),
+    // Wallet top-up methods: configured/auto-detect/format status with
+    // masked addresses only (full addresses never leave via this API).
+    walletMethods: getWalletMethodsAdminStatus(),
     // Operator-only pricing settings (never in the public catalog/status;
     // regular users never see the FX rate or provider cost).
     pricing: {
