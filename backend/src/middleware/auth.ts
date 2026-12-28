@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { config } from "../config";
@@ -52,11 +53,31 @@ export async function requireApiKey(req: AuthedRequest, _res: Response, next: Ne
 /** Admin-key auth for operator-only actions (top-up approve/reject):
  *  X-Admin-Key header must equal ADMIN_API_KEY from backend/.env.
  *  Until ADMIN_API_KEY is set, every admin action is refused. */
+function safeEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
 export function requireAdminKey(req: Request, _res: Response, next: NextFunction) {
   const key = (req.headers["x-admin-key"] as string | undefined) || "";
   if (!config.adminApiKey) return next(unauthorized("Admin key is not configured (set ADMIN_API_KEY in backend/.env)"));
-  if (!key || key !== config.adminApiKey) return next(unauthorized("Invalid admin key"));
+  if (!safeEqual(key, config.adminApiKey)) return next(unauthorized("Invalid admin key"));
   next();
+}
+
+/** Cron-or-admin auth for POST/GET /api/wallet/check-payments.
+ *  Vercel Cron calls with `Authorization: Bearer <CRON_SECRET>`; the operator
+ *  (or an external scheduler) may use X-Admin-Key instead. Either secret
+ *  must be configured and match — with neither set, every call is refused. */
+export function requireCronOrAdminKey(req: Request, _res: Response, next: NextFunction) {
+  const auth = (req.headers.authorization as string | undefined) || "";
+  const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  if (config.cronSecret && safeEqual(bearer, config.cronSecret)) return next();
+  const adminKey = (req.headers["x-admin-key"] as string | undefined) || "";
+  if (config.adminApiKey && safeEqual(adminKey, config.adminApiKey)) return next();
+  return next(unauthorized("Invalid cron secret or admin key"));
 }
 
 export function signToken(userId: string, tokenVersion = 0): string {

@@ -163,7 +163,7 @@ POST /api/wallet/topup/:id/confirm  { txRef? } -> user submits "I have paid"; fo
 POST /api/wallet/topup/:id/approve  (X-Admin-Key) -> { id, status: "confirmed", amount, balance } — operator verified the payment
 POST /api/wallet/topup/:id/reject   (X-Admin-Key) -> { id, status: "rejected", amount }
 GET  /api/wallet/topups/pending     (X-Admin-Key) -> manual queue: pending + detected + expired
-POST /api/wallet/check-payments     (X-Admin-Key) -> force one auto-detection pass (cron ping)
+GET|POST /api/wallet/check-payments  (Bearer CRON_SECRET or X-Admin-Key) -> force one auto-detection pass (Vercel Cron ping)
 # Credit/reject also create a user notification (topup_approved / topup_rejected).
 GET  /api/wallet/topup/:id          -> top-up status (also drives auto-detection)
 ```
@@ -182,8 +182,10 @@ transfer confirms. Exact-amount + tx-hash uniqueness make double-credit
 impossible; wrong amount, late payment (after `TOPUP_EXPIRY_MINUTES`,
 default 120) or manual methods stay in the admin queue. The interval
 watcher runs in the standalone backend; on Vercel serverless, wallet-page
-polling triggers throttled checks and a cron should POST
-`/api/wallet/check-payments` (X-Admin-Key) every minute. `TOPUP_AUTO_DETECT=0`
+polling triggers throttled checks and Vercel Cron (../vercel.json) calls
+`GET /api/wallet/check-payments` every minute with
+`Authorization: Bearer <CRON_SECRET>` (per-minute cron needs Vercel Pro;
+on Hobby use a daily schedule — see root README). `TOPUP_AUTO_DETECT=0`
 disables auto-credit entirely.
 
 ### Catalog
@@ -625,7 +627,8 @@ npm run verify-provider  # read-only live check against icksms + api.cc (needs k
 The backend is an Express app, and on Vercel it runs as **one serverless
 function** — no separate server to host. `../api/index.ts` imports the app
 from `src/index.ts` and exports it as the function handler; `../vercel.json`
-rewrites every `/api/*` request to it. The frontend (Next.js, same Vercel
+rewrites every `/api/*` request (and per-number `/a/<token>` links) to it,
+sets `maxDuration` 60, and registers the per-minute check-payments cron. The frontend (Next.js, same Vercel
 project) calls the backend same-origin, so no separate backend URL is needed.
 
 - **Why it works serverlessly:** importing `src/index.ts` has no side
@@ -649,15 +652,19 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   `ICKSMS_API_KEY`, `ICKSMS_BASE_URL`,
   `APICC_API_KEY`, `APICC_BASE_URL`, `PRICE_MARKUP_PERCENT`,
   `APICC_CNY_USD_RATE`, `APICC_FX_LIVE`,
-  `WALLET_*_ADDRESS` (receiving addresses), `ADMIN_API_KEY`,
+  `WALLET_USDT_BEP20_ADDRESS` (+ optional `WALLET_USDT_TRC20_ADDRESS`),
+  `ADMIN_API_KEY`, `CRON_SECRET` (Vercel Cron auth),
   `DASHBOARD_BANNER_TEXT`, `SUPPORT_TELEGRAM_URL`, `SMTP_HOST/PORT/USER/PASS/FROM/SECURE`
   (password-reset email), `TWO_FACTOR_ENCRYPTION_KEY`,
   `FRONTEND_URL` + `BACKEND_PUBLIC_URL` (both = the Vercel app URL). See the
   full table + Atlas Network Access note (`0.0.0.0/0`, since serverless IPs
   change) in the root `README.md` → "Deploy on Vercel".
-- **Limits:** Hobby plan invocations are capped at 10s (provider requests
-  time out at 10s too); Pro raises it. First request after idle pays a cold start.
-- **Local check:** `npm run test:serverless` (5 checks through the real
+- **Limits:** `maxDuration` is set to 60s in `../vercel.json` (plan caps
+  still apply; provider requests time out at 10s). Per-minute Vercel Cron
+  needs the Pro plan — on Hobby the `* * * * *` schedule fails deployment,
+  so change it to a daily schedule there (auto-credit still works via
+  wallet-page polling). First request after idle pays a cold start.
+- **Local check:** `npm run test:serverless` (11 checks through the real
   handler) or `vercel dev` at the repo root (Vercel CLI, needs login).
 
 ## What is still simulated
@@ -673,13 +680,12 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   `npm run verify-provider`. A real provider without its key makes its
   servers honestly unavailable — never a silent simulated fallback. The
   icksms reseller API is not connected (separate provider, later).
-- **Payments:** `src/services/payments.ts` — top-ups use the operator's own
-  receiving addresses from env (`WALLET_USDT_TRC20_ADDRESS`, etc.) and are
-  credited only after the operator verifies the payment and approves it
-  (`POST /api/wallet/topup/:id/approve` with `X-Admin-Key`). The user's
-  "I have paid" click only submits the payment for verification — it never
-  credits anything on its own. There is no on-chain check or gateway; the
-  operator's own check is the verification.
+- **Payments:** `src/services/payments.ts` + `src/services/topupWatcher.ts`
+  — USDT-only top-ups (BEP20 primary, TRC20 when configured) to the
+  operator's own addresses from env, with automatic on-chain detection
+  (unique exact amount; TronGrid/BSC RPC) crediting on confirmation.
+  Wrong-amount/late/manual payments go to the operator queue
+  (`POST /api/wallet/topup/:id/approve` with `X-Admin-Key`). No gateway.
 - **Email:** forgot-password sends a real reset email only when SMTP is
   configured (`SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/SMTP_FROM/SMTP_SECURE`
   in `backend/.env`; minimal built-in SMTP client with STARTTLS/implicit TLS +

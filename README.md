@@ -174,62 +174,109 @@ npm start       # serve the production build
 
 ## Deploy on Vercel (frontend + backend, one project)
 
-The backend is an Express app served as a Vercel serverless function, so the
-whole site deploys as **one Vercel project** — no separate backend server.
+Poori site **aik hi Vercel project** mein deploy hoti hai — alag backend
+server nahi chahiye. Next.js frontend aur Express backend dono same domain
+par chalte hain: `api/index.ts` backend ko serverless function banata hai,
+`vercel.json` har `/api/*` (aur per-number link `/a/*`) request usi function
+par bhejta hai, baaki sab Next.js serve karta hai. MongoDB lazily connect
+hota hai aur connection warm invocations mein reuse hota hai.
 
-- **Entry point:** `api/index.ts` imports the Express app (`backend/src/index`)
-  and exports it as the function handler. `vercel.json` rewrites every
-  `/api/*` request to that function; everything else is served by Next.js.
-  MongoDB connects lazily per invocation via the cached `connectDb()` in
-  `backend/src/db.ts` (first request connects, later requests reuse it).
-- **Deploy steps:**
-  1. Push the repo to GitHub, then in Vercel: **Add New → Project → Import**
-     this repo. Framework preset: **Next.js**. Root Directory: the repo root
-     (default — do not change it). Deploy.
-  2. In the Vercel dashboard (**Settings → Environment Variables**), set:
-     | Var | Value |
-     | --- | --- |
-     | `MONGODB_URI` | Your MongoDB Atlas connection string, e.g. `mongodb+srv://<user>:<password>@<cluster>/<db>?retryWrites=true&w=majority` |
-     | `JWT_SECRET` | A long random secret — generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Required on Vercel**: without it every cold start invents a new secret and all users get logged out. |
-     | `SMS_PROVIDER` | `simulated` (default), `icksms` or `apicc` |
-     | `ICKSMS_API_KEY` | Only if `SMS_PROVIDER=icksms` — generate it on the icksms API docs page (https://icksms.com/app/apidoc, "你的 API Key" card → Generate/Reset) |
-     | `ICKSMS_BASE_URL` | `https://icksms.com` (default) |
-     | `APICC_API_KEY` | Only if `SMS_PROVIDER=apicc` — generate/view the API Token at api.cc → Personal Center → API Settings |
-     | `APICC_BASE_URL` | `https://api.cc` (default) |
-     | `PRICE_MARKUP_PERCENT` | Customer markup over live provider cost (default `20`) |
-     | `APICC_CNY_USD_RATE` | Fallback CNY→USD rate for api.cc prices (default `0.14`; keep current) |
-     | `APICC_FX_LIVE` | Enable live CNY→USD fetching (Frankfurter/ECB → Open ER API → stale last-good → `APICC_CNY_USD_RATE` fallback) |
-     | `WALLET_USDT_TRC20_ADDRESS` (+ `WALLET_USDT_BEP20_ADDRESS`) | Your own USDT receiving addresses — USDT only is offered (BEP20 primary, TRC20 when set); other WALLET_* vars are unused |
-     | `ADMIN_API_KEY` | Operator key for approving/rejecting top-ups after you verify payment |
-     | `TOPUP_AUTO_DETECT` | Automatic top-up detection for USDT BEP20 + TRC20 (unique exact amount + blockchain polling, credited on confirmation; default on, `0` = manual only). Optional: `TOPUP_EXPIRY_MINUTES` (120), `TOPUP_POLL_SECONDS` (20), `TRONGRID_API_KEY`, `BSC_RPC_URL`, `BEP20_CONFIRMATIONS` (15). On Vercel, cron-ping `POST /api/wallet/check-payments` (X-Admin-Key) every minute |
-     | `DASHBOARD_BANNER_TEXT` | Dashboard banner text (empty/unset = hidden) |
-     | `SUPPORT_TELEGRAM_URL` | Telegram support link (unset = none shown) |
-     | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | Password-reset email; all of host/user/pass/from required, otherwise forgot-password honestly returns 503 |
-     | `TWO_FACTOR_ENCRYPTION_KEY` | Encrypts 2FA secrets at rest; unset = derived from `JWT_SECRET` (set it in production and keep it stable) |
-     | `FRONTEND_URL` | Your Vercel app URL, e.g. `https://uzair-site.vercel.app` (CORS allow-list; same-origin requests work without it) |
-     | `BACKEND_PUBLIC_URL` | Same as `FRONTEND_URL` — used for per-number API links (`/a/<token>`) |
-     Do **not** set `NEXT_PUBLIC_API_URL` on Vercel: the frontend defaults to
-     same-origin `/api` when it is unset, so the browser calls the function on
-     the same domain. (Local dev still uses `.env.local` with
-     `NEXT_PUBLIC_API_URL=http://localhost:4000`.)
-  3. **Atlas Network Access:** Vercel functions run from changing IPs, so in
-     Atlas → Network Access, allow `0.0.0.0/0` (all IPs). Restricting to one
-     IP will not work for serverless. (For local dev you can allow just your
-     own IP instead.)
-  4. Redeploy after changing env vars, then check
-     `https://<your-app>.vercel.app/api/health` → `{"status":"ok"}`.
-- **Limits to know:** on the Vercel Hobby plan a function invocation is
-  capped at 10 seconds — a slow provider call (providers have a 10s request
-  timeout) can hit that; the Pro plan raises it. Cold starts add ~1s on the
-  first request after idle. Data lives in MongoDB, so nothing is lost between
-  invocations; the simulated ~7s SMS delivery is time-based (evaluated when
-  the number is read), not a timer, so it works serverlessly.
-- **Test the function locally (no Vercel account needed):**
-  `cd backend && npm run test:serverless` — serves real HTTP through
-  `api/index.ts` against an in-memory MongoDB (5 checks). Or install the
-  Vercel CLI (`npm i -g vercel`), run `vercel dev` at the repo root, and open
-  http://localhost:3000 (needs `vercel login` + a linked project, and
-  `MONGODB_URI` reachable from your machine).
+### Steps (exact)
+
+1. Repo GitHub par push karo, phir Vercel mein **Add New → Project →
+   Import** ye repo select karo. Framework preset: **Next.js**. Root
+   Directory: repo root (default, change mat karo). **Deploy** dabao —
+   pehli deploy env vars ke baghair fail/incomplete ho sakti hai, koi baat
+   nahi, agla step karke redeploy karna hai.
+2. **Settings → Environment Variables** mein neeche wala block paste karo
+   (Vercel ka env editor multi-line paste support karta hai), har
+   `PASTE_...` wali jagah apni asal value likho, phir **Save**:
+
+   ```env
+   JWT_SECRET=PASTE_LONG_RANDOM_SECRET
+   MONGODB_URI=mongodb+srv://PASTE_USER:PASTE_PASSWORD@PASTE_CLUSTER/uzair-site?retryWrites=true&w=majority
+   ADMIN_API_KEY=PASTE_LONG_RANDOM_SECRET
+   CRON_SECRET=PASTE_LONG_RANDOM_SECRET
+   SMS_PROVIDER=
+   SMS_PROVIDER_LTR1=apicc
+   SMS_PROVIDER_LTR2=icksms
+   SMS_PROVIDER_STR1=icksms
+   SMS_PROVIDER_STR2=icksms
+   SMS_PROVIDER_GLOBAL=apicc
+   ICKSMS_API_KEY=PASTE_YOUR_ICKSMS_KEY
+   ICKSMS_BASE_URL=https://icksms.com
+   APICC_API_KEY=PASTE_YOUR_APICC_TOKEN
+   APICC_BASE_URL=https://api.cc
+   PRICE_MARKUP_PERCENT=20
+   APICC_CNY_USD_RATE=0.14
+   APICC_FX_LIVE=1
+   WALLET_USDT_BEP20_ADDRESS=PASTE_YOUR_BEP20_USDT_ADDRESS
+   WALLET_USDT_TRC20_ADDRESS=
+   FRONTEND_URL=https://PASTE-YOUR-APP.vercel.app
+   BACKEND_PUBLIC_URL=https://PASTE-YOUR-APP.vercel.app
+   ```
+
+   - Secrets generate karne ke liye:
+     `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+     — `JWT_SECRET`, `ADMIN_API_KEY`, `CRON_SECRET` teeno ke liye alag
+     value. `JWT_SECRET` **lazmi** hai: na ho to har cold start par naya
+     secret banta hai aur sab users logout ho jate hain.
+   - `SMS_PROVIDER=` khaali rakho (per-server lines upar di hain).
+     `WALLET_USDT_TRC20_ADDRESS` sirf tab bharo jab Tron address ho —
+     khaali ho to sirf BEP20 offer hota hai.
+   - `NEXT_PUBLIC_API_URL` Vercel par **mat** set karo: frontend khud
+     same-origin `/api` use karta hai.
+   - Optional (jab chahiye hon tab add karo): `TWO_FACTOR_ENCRYPTION_KEY`
+     (production mein set karna behtar hai, stable rakho),
+     `DASHBOARD_BANNER_TEXT`, `SUPPORT_TELEGRAM_URL`,
+     `SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/SMTP_FROM/SMTP_SECURE`
+     (password-reset email; na hon to forgot-password honestly 503 deta
+     hai), `TOPUP_AUTO_DETECT=1`, `TOPUP_EXPIRY_MINUTES=120`,
+     `TRONGRID_API_KEY`, `BSC_RPC_URL`, `BEP20_CONFIRMATIONS=15`.
+3. **Atlas Network Access:** MongoDB Atlas → Network Access → **Add IP
+   Address → Allow Access from Anywhere (`0.0.0.0/0`)**. Vercel functions
+   ke IPs badalte rehte hain, aik IP allow karne se kaam nahi chalega.
+4. Vercel mein **Deployments → Redeploy** karo (env vars sirf nayi deploy
+   par lagte hain).
+5. **Verify karo:**
+   - `https://<your-app>.vercel.app/api/health` → `{"status":"ok"}`
+   - Site kholo, naya account **register + login** karo, page refresh
+     karke dekho session rehta hai.
+   - Buy page par services/prices nazar aani chahiyein (provider keys
+     sahi hon to live catalog).
+   - Wallet mein chhota top-up bana kar dekho unique amount + address
+     aata hai.
+6. **Custom domain (optional):** Vercel → Settings → Domains mein domain
+   add karo, DNS records wahan diye gaye mutabiq lagao, phir
+   `FRONTEND_URL` + `BACKEND_PUBLIC_URL` naye domain par update karke
+   redeploy karo.
+
+### Auto top-up cron + plan limits (imaandaar baat)
+
+- `vercel.json` mein cron job hai jo har minute
+  `GET /api/wallet/check-payments` call karta hai (`CRON_SECRET` se
+  protected) taake USDT payment confirm hotay hi user ka balance khud
+  credit ho jaye, chahe wo wallet page par na bhi ho.
+- **Per-minute cron sirf Vercel Pro par chalta hai.** Hobby plan par cron
+  sirf din mein aik dafa allowed hai — `* * * * *` schedule ke sath Hobby
+  deployment **fail** ho jayegi ("Hobby accounts are limited to daily cron
+  jobs"). Hobby par ho to `vercel.json` mein schedule `"0 0 * * *"` kar
+  do: auto-credit phir bhi chalega kyunke wallet page khula honay par
+  site khud payment check karti rehti hai; cron sirf us user ke liye hai
+  jo page band karke chala gaya ho.
+- Function `maxDuration` 60s set hai (`vercel.json`); plan ki apni cap
+  is se kam ho to wahi lagegi. Provider calls ka apna 10s timeout hai,
+  catalog/FX cache per-instance memory mein hai — cold start par pehli
+  request ~1s zyada le sakti hai aur catalog dobara fetch hota hai, ye
+  normal hai. Data MongoDB mein hai, invocations ke darmiyan kuch lost
+  nahi hota.
+
+### Local test (Vercel account ke baghair)
+
+`cd backend && npm run test:serverless` — `api/index.ts` handler ke
+through asal HTTP requests in-memory MongoDB par (11 checks: health,
+register/login, catalog, cron auth, `/a/<token>`). Ya Vercel CLI se
+`vercel dev` repo root par (login + linked project chahiye).
 
 ## Tech
 

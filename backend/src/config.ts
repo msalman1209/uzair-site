@@ -112,6 +112,11 @@ export const config = {
   // and /reject, header X-Admin-Key). Set a long random value in backend/.env;
   // never share it or put it in chat. Until it is set, no top-up can be approved.
   adminApiKey: process.env.ADMIN_API_KEY || "",
+  // Vercel Cron secret: Vercel sends `Authorization: Bearer <CRON_SECRET>`
+  // on every cron invocation (see vercel.json crons -> GET
+  // /api/wallet/check-payments). Set a long random value in Vercel env vars;
+  // never share it. Unset = cron calls are refused (admin key still works).
+  cronSecret: process.env.CRON_SECRET || "",
   // Per-server provider overrides (Phase 1 servers). Values:
   // simulated | icksms | apicc. Resolution order per server: the new
   // SMS_PROVIDER_<SERVER> var, then the legacy var (ltr2<-REAL_SIM,

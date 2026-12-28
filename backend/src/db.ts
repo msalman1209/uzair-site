@@ -306,7 +306,12 @@ export async function connectDb(uri: string = config.mongodbUri): Promise<void> 
   if (mongoose.connection.readyState === 1) return;
   if (!connectPromise) {
     connectPromise = (async () => {
-      await mongoose.connect(uri);
+      // Serverless-safe timeouts: Mongoose's 30s default server selection
+      // would outlive a Vercel function invocation (Hobby cap) and surface
+      // as a platform 504 instead of our JSON "Database unavailable".
+      // maxPoolSize stays small: many warm instances x big pools can exhaust
+      // Atlas connection limits.
+      await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000, maxPoolSize: 5 });
       // Build the unique indexes (email, referral_code, api_key, api_token, ...).
       await Promise.all([User.syncIndexes(), Transaction.syncIndexes(), Activation.syncIndexes(), TopUp.syncIndexes(), Referral.syncIndexes(), Notification.syncIndexes(), ReferralEarning.syncIndexes(), PasswordReset.syncIndexes()]);
     })().catch((e) => {

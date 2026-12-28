@@ -2,7 +2,10 @@
  * Vercel serverless entry point for the Express backend.
  *
  * On Vercel this file becomes the single serverless function behind every
- * `/api/*` request (see vercel.json — all `/api/:path*` rewrites land here).
+ * `/api/*` request and every per-number `/a/<token>` link (see vercel.json
+ * rewrites). vercel.json also sets maxDuration 60 and a per-minute Vercel
+ * Cron hitting GET /api/wallet/check-payments (CRON_SECRET-protected;
+ * per-minute cron needs the Pro plan — see README "Deploy on Vercel").
  * It imports the Express app from `backend/src/index` and hands the request
  * to it unchanged, so every route, response shape and rule is identical to
  * the standalone server (`backend/src/index.ts` + `npm run dev`).
@@ -14,10 +17,13 @@
  * never a connect at import time (importing this module must not crash when
  * MongoDB is not up yet; the first request is what connects).
  *
- * Nothing else in the backend needs to change for serverless: there is no
- * in-memory state that must survive between invocations (activations live in
- * MongoDB; the simulated ~7s code delivery is time-based lazy evaluation on
- * read, not a timer), and nothing writes to the filesystem.
+ * Nothing else in the backend needs to change for serverless: no state must
+ * survive between invocations (activations/top-ups live in MongoDB; the
+ * simulated ~7s code delivery is time-based lazy evaluation on read, not a
+ * timer; the top-up interval watcher only runs in the standalone server —
+ * serverless uses opportunistic checks + the cron endpoint), and nothing
+ * writes to the filesystem. Catalog/FX caches are per-instance in-memory:
+ * a cold start simply refetches them.
  *
  * Local test (no Vercel account needed):
  *   cd backend && npm run test:serverless

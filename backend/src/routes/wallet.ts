@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { TopUp, Transaction, getUserById, type TopupRow } from "../db";
-import { requireAdminKey, requireAuth, type AuthedRequest } from "../middleware/auth";
+import { requireAdminKey, requireAuth, requireCronOrAdminKey, type AuthedRequest } from "../middleware/auth";
 import { badRequest, notFound, round2 } from "../utils";
 import {
   getAllMethods, getMethod, isOfferedMethod, isTopupMethod, methodLabel, normaliseMethod,
@@ -224,16 +224,21 @@ router.post("/topup/:id/reject", requireAdminKey, async (req, res, next) => {
 
 /**
  * Force an auto-detection pass now (cron ping for serverless deployments,
- * where the interval watcher cannot run). Admin key required.
+ * where the interval watcher cannot run). Vercel Cron sends a GET with
+ * `Authorization: Bearer <CRON_SECRET>` (vercel.json crons); the operator /
+ * an external scheduler may POST with X-Admin-Key. Idempotent: the watcher
+ * credits each on-chain tx at most once, so duplicate cron runs are safe.
  */
-router.post("/check-payments", requireAdminKey, async (_req, res, next) => {
+const checkPaymentsHandler = async (_req: unknown, res: { json: (b: unknown) => void }, next: (e?: unknown) => void) => {
   try {
     const summary = await checkPendingTopups({ force: true });
     res.json({ ok: true, ...summary });
   } catch (e) {
     next(e);
   }
-});
+};
+router.get("/check-payments", requireCronOrAdminKey, checkPaymentsHandler as never);
+router.post("/check-payments", requireCronOrAdminKey, checkPaymentsHandler as never);
 
 /** Operator queue: everything not yet decided — manual payments plus
  *  auto invoices that are detected/expired/unmatched and need a human. */

@@ -12,6 +12,11 @@ import { createRequire } from "node:module";
 // the default export under tsx and gives an object instead — that is a
 // local-test interop quirk only; on Vercel the bundler reads the default
 // export directly.)
+// Fake secrets + simulated provider BEFORE importing the handler (config is
+// read at import time). Never real keys; catalog must not call live providers.
+process.env.CRON_SECRET = "test-cron-secret";
+process.env.ADMIN_API_KEY = "test-admin-key";
+process.env.SMS_PROVIDER = "simulated";
 const require = createRequire(import.meta.url);
 const handlerModule = require("../../api/index.ts");
 const handler = handlerModule.default ?? handlerModule;
@@ -94,6 +99,51 @@ await check("unknown route via handler -> 404 { error }", async () => {
   const res = await fetch(`${base}/api/nope`);
   const json = await readJson(res);
   expect(res.status === 404, `expected 404, got ${res.status}`);
+  expect(typeof json.error === "string", `expected {error}, got ${JSON.stringify(json)}`);
+});
+
+await check("GET /api/catalog/ via handler (simulated catalog, no live provider call)", async () => {
+  const res = await fetch(`${base}/api/catalog/`);
+  const json = await readJson(res);
+  expect(res.status === 200, `expected 200, got ${res.status} ${JSON.stringify(json).slice(0, 200)}`);
+  expect(Array.isArray(json.servers) && json.servers.length >= 5, "expected servers array in catalog");
+});
+
+await check("GET /api/wallet/check-payments with Bearer CRON_SECRET (Vercel Cron shape)", async () => {
+  const res = await fetch(`${base}/api/wallet/check-payments`, {
+    headers: { Authorization: "Bearer test-cron-secret" },
+  });
+  const json = await readJson(res);
+  expect(res.status === 200, `expected 200, got ${res.status} ${JSON.stringify(json)}`);
+  expect(json.ok === true, `expected {ok:true}, got ${JSON.stringify(json)}`);
+});
+
+await check("GET /api/wallet/check-payments with wrong cron secret -> 401", async () => {
+  const res = await fetch(`${base}/api/wallet/check-payments`, {
+    headers: { Authorization: "Bearer wrong-secret" },
+  });
+  expect(res.status === 401, `expected 401, got ${res.status}`);
+});
+
+await check("POST /api/wallet/check-payments with X-Admin-Key still works", async () => {
+  const res = await fetch(`${base}/api/wallet/check-payments`, {
+    method: "POST",
+    headers: { "X-Admin-Key": "test-admin-key" },
+  });
+  const json = await readJson(res);
+  expect(res.status === 200, `expected 200, got ${res.status} ${JSON.stringify(json)}`);
+  expect(json.ok === true, `expected {ok:true}, got ${JSON.stringify(json)}`);
+});
+
+await check("POST /api/wallet/check-payments with no auth -> 401", async () => {
+  const res = await fetch(`${base}/api/wallet/check-payments`, { method: "POST" });
+  expect(res.status === 401, `expected 401, got ${res.status}`);
+});
+
+await check("GET /a/<bad-token> via handler -> JSON 404 (per-number API link route)", async () => {
+  const res = await fetch(`${base}/a/not-a-real-token`);
+  const json = await readJson(res);
+  expect(res.status === 404, `expected 404, got ${res.status} ${JSON.stringify(json)}`);
   expect(typeof json.error === "string", `expected {error}, got ${JSON.stringify(json)}`);
 });
 
