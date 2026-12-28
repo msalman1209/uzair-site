@@ -30,11 +30,12 @@
     "smoke:mongo": "npm run build && node scripts/with-memory-mongo.mjs --smoke",
     "migrate": "node scripts/migrate-sqlite-to-mongo.mjs",
     "verify-provider": "node --import tsx scripts/verify-provider.mjs",
-    "test:provider": "node --import tsx scripts/test-icksms-provider.mjs && node --import tsx scripts/test-apicc-provider.mjs && node --import tsx scripts/test-pricing.mjs && node --import tsx scripts/test-nextpva-phase1.mjs && node --import tsx scripts/test-nextpva-phase2.mjs && node --import tsx scripts/test-topup-auto.mjs",
+    "test:provider": "node --import tsx scripts/test-icksms-provider.mjs && node --import tsx scripts/test-apicc-provider.mjs && node --import tsx scripts/test-pricing.mjs && node --import tsx scripts/test-nextpva-phase1.mjs && node --import tsx scripts/test-nextpva-phase2.mjs && node --import tsx scripts/test-topup-auto.mjs && node --import tsx scripts/test-tx-reuse.mjs",
     "test:serverless": "node scripts/with-memory-mongo.mjs -- node --import tsx scripts/test-serverless-handler.mjs",
     "start": "node dist/index.js",
     "test:phase2": "node --import tsx scripts/test-nextpva-phase2.mjs",
-    "test:topup-auto": "node --import tsx scripts/test-topup-auto.mjs"
+    "test:topup-auto": "node --import tsx scripts/test-topup-auto.mjs",
+    "test:tx-reuse": "node --import tsx scripts/test-tx-reuse.mjs"
   },
   "version": "1.0.0"
 }

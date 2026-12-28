@@ -93,6 +93,9 @@ export interface ApiTopup {
   txHash: string | null;
   detectedAt: number | null;
   confirmations: number | null;
+  /** On-chain verification of the submitted tx hash. */
+  verificationStatus: "unverified" | "verified-match" | "verified-mismatch" | "already-used";
+  verifiedAmount: string | null;
 }
 export interface ApiWallet {
   balance: number; transactions: ApiTx[]; topups: ApiTopup[]; history: ApiTx[];
@@ -110,6 +113,13 @@ export interface ApiPendingTopup {
   createdAt: number | string; status: string;
   exactAmount: string | null; autoDetect: boolean;
   expiresAt: number | null; txHash: string | null;
+  /** unverified | verified-match | verified-mismatch | already-used */
+  verificationStatus: string;
+  verifiedAmount: string | null;
+  verifiedRecipientMasked: string | null;
+  verifiedTxAt: number | null;
+  verifiedConfirmations: number | null;
+  verificationNote: string | null;
 }
 export interface ApiKeyState { key: string | null; masked: string | null; prefix: string | null; hasKey: boolean; }
 export interface ApiNotification {
@@ -227,7 +237,7 @@ export const getTopup = (id: string) => apiFetch<ApiTopup>(`/api/wallet/topup/${
 /** User submits "I have paid". For auto-detect invoices this triggers an
  *  immediate chain check; crediting happens on confirmed exact match. */
 export const submitTopup = (id: string, txRef?: string) =>
-  apiFetch<{ id: string; status: string; amount: number; txRef: string | null; message: string }>(
+  apiFetch<{ id: string; status: string; amount: number; txRef: string | null; verificationStatus: string; message: string }>(
     `/api/wallet/topup/${id}/confirm`,
     { method: "POST", body: { txRef: txRef || "" } },
   );

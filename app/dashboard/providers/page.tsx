@@ -416,7 +416,7 @@ export default function ProvidersPage() {
                 <table className="w-full min-w-[720px] text-left text-sm">
                   <thead><tr className="border-b border-slate-100 bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                     <th className="px-5 py-3 font-semibold">User</th><th className="px-5 py-3 font-semibold">Method</th>
-                    <th className="px-5 py-3 font-semibold">Amount</th><th className="px-5 py-3 font-semibold">Tx reference</th>
+                    <th className="px-5 py-3 font-semibold">Amount</th><th className="px-5 py-3 font-semibold">Tx reference</th><th className="px-5 py-3 font-semibold">Verification</th>
                     <th className="px-5 py-3 font-semibold">Created</th><th className="px-5 py-3 font-semibold">Actions</th>
                   </tr></thead>
                   <tbody>
@@ -426,10 +426,22 @@ export default function ProvidersPage() {
                         <td className="px-5 py-3 text-slate-600">{t.methodLabel}{t.status !== "pending" && <span className="block text-xs font-semibold text-amber-600">{t.status}</span>}</td>
                         <td className="px-5 py-3.5"><span className="font-display font-extrabold tabular-nums text-indigo-500">{fmt(t.amount)}</span>{t.exactAmount && <span className="block text-xs tabular-nums text-slate-400">exact {t.exactAmount}</span>}</td>
                         <td className="max-w-40 truncate px-5 py-3 font-mono text-xs text-slate-500">{t.txHash || t.txRef || "—"}</td>
+                        <td className="px-5 py-3">
+                          {t.verificationStatus === "verified-match" ? <span className="badge-emerald">Verified match</span>
+                            : t.verificationStatus === "verified-mismatch" ? <span className="badge-amber">Verified mismatch</span>
+                            : t.verificationStatus === "already-used" ? <span className="badge-red">Already used</span>
+                            : <span className="badge-slate">Unverified</span>}
+                          {(t.verifiedAmount || t.verificationNote) && (
+                            <span className="mt-1 block max-w-56 text-xs leading-5 text-slate-500">
+                              {t.verifiedAmount && <>On-chain: {t.verifiedAmount} USDT{t.verifiedRecipientMasked ? ` to ${t.verifiedRecipientMasked}` : ""}{t.verifiedConfirmations !== null ? ` · ${t.verifiedConfirmations} confirmations` : ""}{t.verifiedTxAt ? ` · ${new Date(t.verifiedTxAt).toLocaleString()}` : ""}. </>}
+                              {t.verificationNote}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-5 py-3 text-slate-500">{new Date(t.createdAt).toLocaleString()}</td>
                         <td className="px-5 py-3">
                           <span className="flex gap-2">
-                            <button disabled={actingId === t.id} onClick={() => void actOnTopup(t.id, "approve")} className="btn-success !px-3 !py-1.5 disabled:opacity-50">{actingId === t.id ? "…" : "Approve"}</button>
+                            <button disabled={actingId === t.id || t.verificationStatus === "already-used"} title={t.verificationStatus === "already-used" ? "This transaction has already been used — approval is blocked" : undefined} onClick={() => void actOnTopup(t.id, "approve")} className="btn-success !px-3 !py-1.5 disabled:opacity-50">{actingId === t.id ? "…" : "Approve"}</button>
                             <button disabled={actingId === t.id} onClick={() => void actOnTopup(t.id, "reject")} className="btn-danger-outline !px-3 !py-1.5 disabled:opacity-50">Reject</button>
                           </span>
                         </td>

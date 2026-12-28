@@ -90,6 +90,10 @@ export const config = {
   bscRpcUrl: process.env.BSC_RPC_URL || "https://bsc-dataseed.binance.org",
   // BEP20 confirmations required before auto-credit (~3s/block on BSC).
   bep20Confirmations: envNumber("BEP20_CONFIRMATIONS", 15, (v) => Number.isInteger(v) && v >= 1 && v <= 1000),
+  // TRC20 confirmations required before a manually submitted tx can
+  // auto-credit (~3s/block on Tron; 19 ≈ solidified). The watcher uses
+  // TronGrid only_confirmed instead.
+  trc20Confirmations: envNumber("TRC20_CONFIRMATIONS", 19, (v) => Number.isInteger(v) && v >= 1 && v <= 1000),
   // Dashboard banner (empty = hidden) + Telegram support link (empty = null).
   dashboardBannerText: process.env.DASHBOARD_BANNER_TEXT || "",
   supportTelegramUrl: process.env.SUPPORT_TELEGRAM_URL || "",

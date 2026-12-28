@@ -1,13 +1,18 @@
 import { Router } from "express";
 import { TopUp, Transaction, getUserById, type TopupRow } from "../db";
 import { requireAdminKey, requireAuth, requireCronOrAdminKey, type AuthedRequest } from "../middleware/auth";
-import { badRequest, notFound, round2 } from "../utils";
+import { ApiError, badRequest, notFound, round2 } from "../utils";
 import {
-  getAllMethods, getMethod, isOfferedMethod, isTopupMethod, methodLabel, normaliseMethod,
+  getAllMethods, getMethod, isOfferedMethod, isTopupMethod, maskAddress, methodLabel, normaliseMethod,
+  type TopupMethod,
 } from "../services/payments";
 import {
-  allocateExactAmount, checkPendingTopups, creditTopup, maybeCheckTopups,
+  allocateExactAmount, checkPendingTopups, creditTopup, exactToUnits4, maybeCheckTopups,
 } from "../services/topupWatcher";
+import {
+  TX_ALREADY_USED_MESSAGE, claimTxHash, findTxOwner, isTxHashShape, normalizeTxHash,
+} from "../services/txHash";
+import { verifyTxOnChain } from "../services/txVerify";
 import { config } from "../config";
 import { createNotification } from "../services/notifications";
 
@@ -30,8 +35,12 @@ function publicTopup(t: TopupRow) {
     txHash: t.tx_hash ?? null,
     detectedAt: t.detected_at ?? null,
     confirmations: t.confirmations ?? null,
+    verificationStatus: t.verification_status ?? "unverified",
+    verifiedAmount: t.verified_amount ?? null,
   };
 }
+
+const txAlreadyUsed = () => new ApiError(409, TX_ALREADY_USED_MESSAGE, { code: "tx_already_used" });
 
 router.get("/", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
@@ -121,6 +130,12 @@ router.post("/topup", requireAuth, async (req: AuthedRequest, res, next) => {
         tx_hash: null,
         detected_at: null,
         confirmations: null,
+        verification_status: "unverified",
+        verified_amount: null,
+        verified_recipient: null,
+        verified_tx_at: null,
+        verified_confirmations: null,
+        verification_note: null,
       };
       try {
         await TopUp.create(topup);
@@ -143,9 +158,24 @@ router.post("/topup", requireAuth, async (req: AuthedRequest, res, next) => {
 
 /**
  * User submits "I have paid" (optionally with the transaction hash).
- * For auto-detect invoices this also triggers an immediate chain check;
- * crediting still only happens on a confirmed exact-amount match (or
- * operator approval for manual/unmatched payments).
+ *
+ * Tx-reuse protection: a submitted hash is normalized (trim / lower-case
+ * / 0x stripped) and can only ever belong to ONE top-up across all
+ * accounts — a second submission, on any account or invoice, is refused
+ * with "already used" (without revealing who used it). A hash-shaped
+ * submission is verified ON-CHAIN (recipient = our wallet, token =
+ * USDT, real amount/confirmations/timestamp — the user-typed amount is
+ * never trusted):
+ *  - exact match to this invoice + confirmed -> claimed + auto-credited
+ *    through the same atomic path as the watcher;
+ *  - real payment but amount/timing mismatch (or still confirming) ->
+ *    claimed + flagged verified-mismatch / verified-match for the admin
+ *    queue with the on-chain details; never auto-credited on a mismatch;
+ *  - not found / wrong recipient / wrong token / failed tx -> rejected
+ *    with an honest message, top-up stays pending for correct proof,
+ *    and nothing is claimed.
+ * A non-hash reference is claimed as-is (unverified) so the same
+ * reference cannot be approved twice; the admin sees it as unverified.
  */
 router.post("/topup/:id/confirm", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
@@ -153,43 +183,202 @@ router.post("/topup/:id/confirm", requireAuth, async (req: AuthedRequest, res, n
     if (!topup || topup.user_id !== req.user!.id) throw notFound("Top-up not found");
     if (!["pending", "detected", "expired"].includes(topup.status)) throw badRequest("Top-up has already been decided");
     const txRef = typeof (req.body || {}).txRef === "string" ? (req.body.txRef as string).trim().slice(0, 128) : "";
-    const updated = await TopUp.findOneAndUpdate(
-      { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
-      { $set: { tx_ref: txRef || topup.tx_ref } },
-      { returnDocument: "after" },
-    ).lean();
-    if (!updated) throw badRequest("Top-up has already been decided");
-    if (topup.auto_detect) await maybeCheckTopups();
-    const fresh = await TopUp.findOne({ id: topup.id }).lean();
-    res.json({
-      id: topup.id,
-      status: fresh?.status || "pending",
-      amount: topup.amount,
-      method: topup.method,
-      methodLabel: methodLabel(topup.method),
-      txRef: updated.tx_ref || null,
-      message:
+
+    const respond = async (message: string) => {
+      const fresh = await TopUp.findOne({ id: topup.id }).lean();
+      res.json({
+        id: topup.id,
+        status: fresh?.status || "pending",
+        amount: topup.amount,
+        method: topup.method,
+        methodLabel: methodLabel(topup.method),
+        txRef: fresh?.tx_ref || null,
+        verificationStatus: fresh?.verification_status ?? "unverified",
+        message,
+      });
+    };
+
+    if (!txRef) {
+      // Plain "I have paid": unchanged flow — watcher check for auto
+      // invoices, manual admin queue otherwise.
+      if (topup.auto_detect) await maybeCheckTopups();
+      const fresh = await TopUp.findOne({ id: topup.id }).lean();
+      return await respond(
         fresh?.status === "confirmed"
           ? "Payment detected and credited to your balance."
           : topup.auto_detect
             ? "Checking the blockchain — your balance is credited automatically once the exact payment confirms."
             : "Submitted for verification — your balance will be credited after the payment is checked.",
-    });
+      );
+    }
+
+    const normalized = normalizeTxHash(txRef);
+    // This invoice is already bound to a different tx: refuse to re-point
+    // it (one invoice, one tx — and that tx is already claimed for it).
+    if (topup.tx_hash && normalizeTxHash(topup.tx_hash) !== normalized)
+      throw badRequest("A different transaction hash is already recorded for this top-up. If you made another payment, please create a new top-up for it.");
+    // Already used by another top-up/account? Refuse without revealing
+    // anything about the other account or invoice.
+    if (await findTxOwner(normalized, topup.id)) {
+      await TopUp.updateOne(
+        { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
+        { $set: { verification_status: "already-used", verification_note: "Submitted tx hash already belongs to another top-up." } },
+      );
+      throw txAlreadyUsed();
+    }
+
+    if (!isTxHashShape(txRef)) {
+      // Non-hash reference: claim it (normalized) so it can never be
+      // approved on a second top-up, flag unverified for the admin.
+      const claim = await claimTxHash(normalized, topup as TopupRow, "manual");
+      if (!claim.ok) throw txAlreadyUsed();
+      await TopUp.findOneAndUpdate(
+        { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
+        { $set: { tx_ref: txRef, verification_status: "unverified", verification_note: "Reference is not a transaction hash — operator must verify manually." } },
+        { returnDocument: "after" },
+      ).lean();
+      if (topup.auto_detect) await maybeCheckTopups();
+      const fresh = await TopUp.findOne({ id: topup.id }).lean();
+      return await respond(
+        fresh?.status === "confirmed"
+          ? "Payment detected and credited to your balance."
+          : "Submitted for verification — your balance will be credited after the payment is checked.",
+      );
+    }
+
+    // Hash-shaped: verify on-chain before claiming or crediting anything.
+    const verification = await verifyTxOnChain(topup.method as TopupMethod, normalized, topup.address);
+    if (verification.kind === "unavailable")
+      throw new ApiError(503, "We could not verify this transaction on the blockchain right now. Your top-up is still pending — please try submitting the hash again in a few minutes.", { code: "tx_verify_unavailable" });
+    if (verification.kind === "not_found")
+      throw badRequest("We could not find this transaction on the blockchain. Please check the hash and the network (USDT on " + methodLabel(topup.method) + "), then submit the correct hash. Your top-up is still pending.");
+    if (verification.kind === "wrong_recipient")
+      throw badRequest("This transaction was not sent to our deposit address, so it cannot be credited to this top-up. Please submit the hash of the payment you sent to the address shown. Your top-up is still pending.");
+    if (verification.kind === "wrong_token")
+      throw badRequest("This transaction is not a USDT payment to our deposit address on " + methodLabel(topup.method) + ", so it cannot be credited. Please submit the correct USDT transaction hash. Your top-up is still pending.");
+    if (verification.kind === "failed")
+      throw badRequest("This transaction failed on the blockchain, so no payment was received. Please make the payment again and submit the new transaction hash. Your top-up is still pending.");
+
+    const tx = verification.tx;
+    // Match = real amount equals this invoice's unique exact amount (or
+    // the requested amount for manual invoices) AND the payment time is
+    // inside the invoice window. Anything else is admin-decided.
+    const wantUnits4 = topup.exact_amount
+      ? exactToUnits4(topup.exact_amount)
+      : BigInt(Math.round(topup.amount * 100)) * BigInt(100);
+    const amountMatches = tx.units4 !== null && tx.units4 === wantUnits4;
+    const timeMatches =
+      tx.timestampMs === null ||
+      (tx.timestampMs >= topup.created_at - 60_000 &&
+        (topup.expires_at === null || tx.timestampMs <= topup.expires_at));
+    const isMatch = amountMatches && timeMatches;
+
+    // Atomic claim — in a simultaneous-submit race exactly one top-up
+    // wins; the loser gets "already used" and is never credited.
+    const claim = await claimTxHash(normalized, topup as TopupRow, "manual");
+    if (!claim.ok) {
+      await TopUp.updateOne(
+        { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
+        { $set: { verification_status: "already-used", verification_note: "Submitted tx hash already belongs to another top-up." } },
+      );
+      throw txAlreadyUsed();
+    }
+
+    const note = !amountMatches
+      ? `On-chain amount ${tx.amountUsdt} USDT does not match this invoice (${topup.exact_amount ?? topup.amount.toFixed(4)} USDT).`
+      : !timeMatches
+        ? "Payment time is outside this invoice's window."
+        : tx.confirmed
+          ? "Verified on-chain: amount, recipient and timing match this invoice."
+          : "Verified on-chain and matches this invoice; waiting for blockchain confirmations.";
+    const recorded = await TopUp.findOneAndUpdate(
+      { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
+      {
+        $set: {
+          tx_ref: normalized,
+          tx_hash: normalized,
+          verification_status: isMatch ? "verified-match" : "verified-mismatch",
+          verified_amount: tx.amountUsdt,
+          verified_recipient: tx.recipient,
+          verified_tx_at: tx.timestampMs,
+          verified_confirmations: tx.confirmations,
+          verification_note: note,
+          ...(isMatch && !tx.confirmed && topup.status === "pending"
+            ? { status: "detected", detected_at: Date.now(), confirmations: tx.confirmations }
+            : {}),
+        },
+      },
+      { returnDocument: "after" },
+    ).lean();
+    if (!recorded) {
+      // Decided (approved/rejected) while we were verifying on-chain.
+      const fresh = await TopUp.findOne({ id: topup.id }).lean();
+      if (fresh?.status === "confirmed") return await respond("Payment detected and credited to your balance.");
+      throw badRequest("Top-up has already been decided");
+    }
+
+    if (isMatch && tx.confirmed && config.topupAutoDetect && topup.auto_detect) {
+      const credited = await creditTopup(recorded as TopupRow, { txHash: normalized, auto: true });
+      if (credited) return await respond("Payment verified on-chain and credited to your balance.");
+      const fresh = await TopUp.findOne({ id: topup.id }).lean();
+      if (fresh?.status === "confirmed") return await respond("Payment verified on-chain and credited to your balance.");
+    }
+    if (isMatch && !tx.confirmed)
+      return await respond("Payment verified on-chain — your balance is credited automatically once it has enough blockchain confirmations.");
+    if (isMatch)
+      return await respond("Payment verified on-chain and submitted for final approval — your balance will be credited after the operator approves it.");
+    return await respond(
+      `We verified a payment of ${tx.amountUsdt} USDT on-chain, but it does not exactly match this top-up, so it cannot be credited automatically. It has been flagged for manual verification by the operator — no need to submit it again.`,
+    );
   } catch (e) {
     next(e);
   }
 });
 
 /** Operator: approve a verified payment. Shares the atomic credit path
- *  with auto-detection — only one of them can ever credit a top-up. */
+ *  with auto-detection — only one of them can ever credit a top-up.
+ *  Tx-reuse gate: if this top-up carries a tx hash/reference (submitted
+ *  by the user, detected by the watcher, or supplied by the operator in
+ *  the approve body), it is claimed atomically first; approving a tx
+ *  already credited/claimed by another top-up is impossible. */
 router.post("/topup/:id/approve", requireAdminKey, async (req, res, next) => {
   try {
     const topup = await TopUp.findOne({ id: req.params.id }).lean();
     if (!topup) throw notFound("Top-up not found");
     if (!["pending", "detected", "expired"].includes(topup.status))
       throw badRequest("Top-up has already been decided");
-    const credited = await creditTopup(topup as TopupRow, { auto: false });
-    if (!credited) throw badRequest("Top-up has already been decided");
+    const bodyRef = typeof (req.body || {}).txHash === "string" && (req.body.txHash as string).trim()
+      ? (req.body.txHash as string).trim().slice(0, 128)
+      : typeof (req.body || {}).txRef === "string" && (req.body.txRef as string).trim()
+        ? (req.body.txRef as string).trim().slice(0, 128)
+        : "";
+    const candidateRaw = bodyRef || topup.tx_hash || topup.tx_ref || "";
+    const candidate = candidateRaw ? normalizeTxHash(candidateRaw) : "";
+    if (candidate) {
+      if (topup.tx_hash && normalizeTxHash(topup.tx_hash) !== candidate)
+        throw badRequest("A different transaction hash is already recorded for this top-up; it cannot be approved with another transaction.");
+      const claim = await claimTxHash(candidate, topup as TopupRow, "admin");
+      if (!claim.ok) {
+        await TopUp.updateOne(
+          { id: topup.id, status: { $in: ["pending", "detected", "expired"] } },
+          { $set: { verification_status: "already-used", verification_note: "Tx hash already belongs to another top-up — approval blocked." } },
+        );
+        throw txAlreadyUsed();
+      }
+    }
+    const credited = await creditTopup(topup as TopupRow, {
+      auto: false,
+      // Only hash-shaped candidates become tx_hash; a non-hash reference
+      // stays in tx_ref (its claim still blocks any second approval).
+      txHash: candidate && isTxHashShape(candidate) ? candidate : topup.tx_hash,
+    });
+    if (!credited) {
+      // Distinguish reuse from an ordinary already-decided race.
+      if (candidate && (await findTxOwner(candidate, topup.id))) throw txAlreadyUsed();
+      throw badRequest("Top-up has already been decided");
+    }
+    if (candidate && !isTxHashShape(candidate) && bodyRef)
+      await TopUp.updateOne({ id: topup.id }, { $set: { tx_ref: bodyRef } });
     res.json({ id: topup.id, status: "confirmed", amount: topup.amount, balance: credited.balance });
   } catch (e) {
     next(e);
@@ -250,13 +439,19 @@ router.get("/topups/pending", requireAdminKey, async (_req, res, next) => {
     const rows = await Promise.all(
       pending.map(async (t) => {
         const user = await getUserById(t.user_id);
+        // Dynamic already-used check: a pending row whose recorded tx is
+        // owned by another top-up (legacy duplicate / reuse attempt) is
+        // shown as already-used and cannot be approved.
+        const recorded = t.tx_hash || t.tx_ref || "";
+        const owner = recorded ? await findTxOwner(normalizeTxHash(recorded), t.id) : null;
         return {
           id: t.id,
           amount: t.amount,
           method: t.method,
           methodLabel: methodLabel(t.method),
           status: t.status,
-          address: t.address,
+          // Masked only — the full deposit address never leaves via the admin queue.
+          address: maskAddress(t.address),
           txRef: t.tx_ref,
           userEmail: user?.email || t.user_id,
           createdAt: t.created_at,
@@ -264,6 +459,17 @@ router.get("/topups/pending", requireAdminKey, async (_req, res, next) => {
           autoDetect: !!t.auto_detect,
           expiresAt: t.expires_at ?? null,
           txHash: t.tx_hash ?? null,
+          verificationStatus: owner ? "already-used" : (t.verification_status ?? "unverified"),
+          verifiedAmount: t.verified_amount ?? null,
+          verifiedRecipientMasked: t.verified_recipient ? maskAddress(t.verified_recipient) : null,
+          verifiedTxAt: t.verified_tx_at ?? null,
+          verifiedConfirmations: t.verified_confirmations ?? t.confirmations ?? null,
+          verificationNote: owner
+            ? "This transaction already belongs to another top-up — approval is blocked."
+            : (t.verification_note ??
+              (!recorded
+                ? "No transaction hash recorded — approve only if you verified this payment yourself."
+                : null)),
         };
       }),
     );

@@ -91,10 +91,44 @@ export interface TopupRow {
   auto_detect: boolean;
   /** Auto-credit window end (ms epoch). Payment tx time must be <= this. */
   expires_at: number | null;
-  /** On-chain tx hash matched by the watcher. Unique across top-ups. */
+  /** On-chain tx hash matched by the watcher / verified manual submit.
+   *  ALWAYS stored normalized (trimmed, lower-case, no 0x prefix) and
+   *  unique across top-ups — one tx can credit at most one top-up, ever. */
   tx_hash: string | null;
   detected_at: number | null;
   confirmations: number | null;
+  /** On-chain verification of the submitted tx hash (manual submit path).
+   *  unverified = no hash checked yet (or a non-hash reference);
+   *  verified-match = real USDT payment to our wallet matching this
+   *  invoice; verified-mismatch = real payment to our wallet but amount /
+   *  timing differs (admin decides, never auto-credited);
+   *  already-used = this tx already belongs to another top-up. */
+  verification_status: "unverified" | "verified-match" | "verified-mismatch" | "already-used";
+  /** Verified on-chain amount in USDT (decimal string), when checked. */
+  verified_amount: string | null;
+  /** Verified on-chain recipient (our wallet), when checked. */
+  verified_recipient: string | null;
+  /** Verified on-chain tx timestamp (ms epoch), when checked. */
+  verified_tx_at: number | null;
+  verified_confirmations: number | null;
+  verification_note: string | null;
+}
+
+/**
+ * Forever registry of claimed transaction hashes/references. A row is
+ * created atomically (unique normalized_hash) the first time a tx is
+ * auto-detected, manually submitted+verified, or approved by the admin.
+ * Rows are never deleted — not on rejection, not on expiry — so the
+ * same tx can never credit a second top-up on any account, ever.
+ */
+export interface TxClaimRow {
+  id: string;
+  /** Normalized hash/reference: trimmed, lower-case, 0x stripped. */
+  normalized_hash: string;
+  topup_id: string;
+  user_id: string;
+  source: "auto" | "manual" | "admin";
+  created_at: number;
 }
 
 export interface ReferralRow {
@@ -209,7 +243,7 @@ const topupSchema = new Schema<TopupRow>({
   method: { type: String, required: true },
   address: { type: String, required: true },
   status: { type: String, required: true, default: "pending", enum: ["pending", "detected", "confirmed", "expired", "rejected"] },
-  tx_ref: { type: String, default: null },
+  tx_ref: { type: String, default: null, index: true },
   created_at: { type: Number, required: true },
   confirmed_at: { type: Number, default: null },
   exact_amount: { type: String, default: null },
@@ -223,6 +257,24 @@ const topupSchema = new Schema<TopupRow>({
   },
   detected_at: { type: Number, default: null },
   confirmations: { type: Number, default: null },
+  verification_status: {
+    type: String, required: true, default: "unverified",
+    enum: ["unverified", "verified-match", "verified-mismatch", "already-used"],
+  },
+  verified_amount: { type: String, default: null },
+  verified_recipient: { type: String, default: null },
+  verified_tx_at: { type: Number, default: null },
+  verified_confirmations: { type: Number, default: null },
+  verification_note: { type: String, default: null },
+});
+
+const txClaimSchema = new Schema<TxClaimRow>({
+  id: { type: String, required: true, unique: true },
+  normalized_hash: { type: String, required: true, unique: true },
+  topup_id: { type: String, required: true, index: true },
+  user_id: { type: String, required: true },
+  source: { type: String, required: true, enum: ["auto", "manual", "admin"] },
+  created_at: { type: Number, required: true },
 });
 // A unique exact amount may be held by only one ACTIVE invoice per
 // method+address; expiry/confirmation releases the suffix for reuse.
@@ -280,6 +332,8 @@ export const Transaction: Model<TxRow> = mongoose.models.Transaction || mongoose
 export const Activation: Model<ActivationRow> =
   mongoose.models.Activation || mongoose.model<ActivationRow>("Activation", activationSchema);
 export const TopUp: Model<TopupRow> = mongoose.models.TopUp || mongoose.model<TopupRow>("TopUp", topupSchema);
+export const TxClaim: Model<TxClaimRow> =
+  mongoose.models.TxClaim || mongoose.model<TxClaimRow>("TxClaim", txClaimSchema);
 export const Referral: Model<ReferralRow> =
   mongoose.models.Referral || mongoose.model<ReferralRow>("Referral", referralSchema);
 export const Notification: Model<NotificationRow> =
@@ -294,6 +348,36 @@ export function cleanRow<T extends object>(doc: (T & { _id?: unknown; __v?: unkn
   if (!doc) return undefined;
   const { _id: _ignoredId, __v: _ignoredV, ...rest } = doc as T & { _id?: unknown; __v?: unknown };
   return rest as T;
+}
+
+/**
+ * Legacy rows may hold a non-normalized tx_hash ("0xABC…", padded spaces)
+ * from before tx-reuse hardening. Normalize them in place so the unique
+ * index and claim checks compare like with like. A row whose normalized
+ * hash collides with another top-up is a pre-existing duplicate: it is
+ * flagged already-used for the admin and left otherwise untouched (its
+ * credit, if any, already happened — we never silently un-credit).
+ * Best-effort: failures here must not block startup.
+ */
+async function normalizeLegacyTxHashes(): Promise<void> {
+  try {
+    const rows = await TopUp.find({ tx_hash: { $type: "string" } }).select("id tx_hash").lean();
+    for (const row of rows) {
+      const raw = row.tx_hash as string;
+      const normalized = raw.trim().toLowerCase().replace(/^0x/, "");
+      if (!normalized || normalized === raw) continue;
+      try {
+        await TopUp.updateOne({ id: row.id }, { $set: { tx_hash: normalized } });
+      } catch (e) {
+        if ((e as { code?: number }).code === 11000) {
+          await TopUp.updateOne(
+            { id: row.id },
+            { $set: { verification_status: "already-used", verification_note: "Legacy duplicate tx hash found during normalization." } },
+          ).catch(() => {});
+        }
+      }
+    }
+  } catch { /* never block startup on the backfill */ }
 }
 
 /** Module-level cached connect promise: connectDb() is safe to call on every
@@ -312,8 +396,9 @@ export async function connectDb(uri: string = config.mongodbUri): Promise<void> 
       // maxPoolSize stays small: many warm instances x big pools can exhaust
       // Atlas connection limits.
       await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000, maxPoolSize: 5 });
+      await normalizeLegacyTxHashes();
       // Build the unique indexes (email, referral_code, api_key, api_token, ...).
-      await Promise.all([User.syncIndexes(), Transaction.syncIndexes(), Activation.syncIndexes(), TopUp.syncIndexes(), Referral.syncIndexes(), Notification.syncIndexes(), ReferralEarning.syncIndexes(), PasswordReset.syncIndexes()]);
+      await Promise.all([User.syncIndexes(), Transaction.syncIndexes(), Activation.syncIndexes(), TopUp.syncIndexes(), TxClaim.syncIndexes(), Referral.syncIndexes(), Notification.syncIndexes(), ReferralEarning.syncIndexes(), PasswordReset.syncIndexes()]);
     })().catch((e) => {
       connectPromise = null; // let a later call retry
       throw e;

@@ -256,7 +256,7 @@ await test("BEP20 fetcher: confirmation threshold via mocked RPC", async () => {
     s = await watcher.checkPendingTopups({ force: true });
     expect(s.credited === 1, JSON.stringify(s));
     row = await TopUp.findOne({ id: user.invoiceD.id }).lean();
-    expect(row.status === "confirmed" && row.tx_hash === "0xbep-tx", JSON.stringify(row));
+    expect(row.status === "confirmed" && row.tx_hash === "bep-tx" /* normalized: 0x stripped */, JSON.stringify(row));
     expect((await balanceOf(user.user.id)) === 32, "balance not 32");
   } finally {
     globalThis.fetch = realFetch;

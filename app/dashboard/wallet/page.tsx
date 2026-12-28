@@ -174,9 +174,10 @@ export default function Wallet() {
                   <p className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-800 ring-1 ring-inset ring-amber-600/20">
                     Send only {created.asset} on the {created.network} network to this address. Sending on the wrong network can lose the payment.
                   </p>
-                  <label className="label mt-4">Transaction hash / reference (optional)
-                    <input type="text" value={txRef} onChange={(e) => setTxRef(e.target.value)} placeholder="Paste the tx hash so verification is faster" className="input mt-1.5" />
+                  <label className="label mt-4">Transaction hash (optional)
+                    <input type="text" value={txRef} onChange={(e) => setTxRef(e.target.value)} placeholder="Paste the tx hash — it is verified on-chain" className="input mt-1.5" />
                   </label>
+                  <p className="mt-1.5 text-xs leading-5 text-slate-400">If you paste a transaction hash, we verify it on the blockchain (recipient, USDT amount and confirmations). Each transaction can be credited only once, on one account.</p>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <button onClick={submitPaid} disabled={busy} className="btn-primary !py-3 disabled:opacity-50">{busy ? "Submitting…" : "I have paid"}</button>
                     <button onClick={() => { setCreated(null); setTxRef(""); }} className="btn-outline !py-3">Back</button>

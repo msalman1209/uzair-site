@@ -30,6 +30,7 @@ import { config } from "../config";
 import { round2 } from "../utils";
 import { autoDetectEnabled, methodLabel, type TopupMethod } from "./payments";
 import { createNotification } from "./notifications";
+import { claimTxHash, findTxOwner, normalizeTxHash } from "./txHash";
 
 export interface ChainTransfer {
   txHash: string;
@@ -217,9 +218,19 @@ export const defaultTransferFetcher: TransferFetcher = async (method, address, s
  * Returns the new balance, or null when already decided / tx already used.
  */
 export async function creditTopup(
-  topup: Pick<TopupRow, "id" | "user_id" | "amount" | "method">,
+  topup: Pick<TopupRow, "id" | "user_id" | "amount" | "method"> & { tx_hash?: string | null },
   opts: { txHash?: string | null; auto?: boolean } = {},
 ): Promise<{ balance: number } | null> {
+  // Tx-reuse gate: a tx hash credits at most one top-up, ever. Claim it
+  // atomically (normalized) before the status transition; if another
+  // top-up already owns it, never credit. A top-up already bound to a
+  // different hash cannot be re-pointed at a new one either.
+  const normalizedHash = opts.txHash ? normalizeTxHash(opts.txHash) : null;
+  if (normalizedHash) {
+    if (topup.tx_hash && normalizeTxHash(topup.tx_hash) !== normalizedHash) return null;
+    const claim = await claimTxHash(normalizedHash, topup, opts.auto ? "auto" : "admin");
+    if (!claim.ok) return null;
+  }
   const now = Date.now();
   let confirmed: TopupRow | null;
   try {
@@ -229,7 +240,7 @@ export async function creditTopup(
         $set: {
           status: "confirmed",
           confirmed_at: now,
-          ...(opts.txHash ? { tx_hash: opts.txHash, tx_ref: opts.txHash } : {}),
+          ...(normalizedHash ? { tx_hash: normalizedHash, tx_ref: normalizedHash } : {}),
         },
       },
       { returnDocument: "after" },
@@ -330,7 +341,7 @@ export function checkPendingTopups(
         }
         for (const topup of topups) {
           const want = exactToUnits4(topup.exact_amount!);
-          const match = transfers.find((tr) => {
+          const candidates = transfers.filter((tr) => {
             if (tr.units4 === null || tr.units4 !== want) return false;
             if (method === "USDT_TRC20" ? tr.to !== address : tr.to.toLowerCase() !== address.toLowerCase()) return false;
             // Payment must fall inside the invoice window (small clock
@@ -341,26 +352,40 @@ export function checkPendingTopups(
             }
             return true;
           });
+          // First candidate not already claimed by another top-up/account
+          // (a claimed tx is never reused; a second real payment for the
+          // same invoice can still credit it).
+          let match: ChainTransfer | undefined;
+          let normalizedHash = "";
+          for (const candidate of candidates) {
+            const n = normalizeTxHash(candidate.txHash);
+            if (topup.tx_hash && normalizeTxHash(topup.tx_hash) !== n) continue;
+            if (await findTxOwner(n, topup.id)) continue;
+            match = candidate;
+            normalizedHash = n;
+            break;
+          }
           if (!match) continue;
-          // This tx already belongs to another invoice — never reuse it.
-          const claimed = await TopUp.findOne({ tx_hash: match.txHash, id: { $ne: topup.id } }).lean();
-          if (claimed) continue;
 
           if (match.confirmed) {
-            const credited = await creditTopup(topup, { txHash: match.txHash, auto: true });
+            const credited = await creditTopup(topup, { txHash: normalizedHash, auto: true });
             if (credited) summary.credited++;
           } else if (topup.status === "pending") {
+            // Claim at detection time too, so a manual submit of the same
+            // tx on another account is refused while confirmations pend.
+            const claim = await claimTxHash(normalizedHash, topup, "auto");
+            if (!claim.ok) continue;
             try {
               const marked = await TopUp.findOneAndUpdate(
                 { id: topup.id, status: "pending" },
-                { $set: { status: "detected", tx_hash: match.txHash, detected_at: now, confirmations: match.confirmations } },
+                { $set: { status: "detected", tx_hash: normalizedHash, detected_at: now, confirmations: match.confirmations } },
                 { returnDocument: "after" },
               ).lean();
               if (marked) summary.detected++;
             } catch (e) {
               if ((e as { code?: number }).code !== 11000) throw e;
             }
-          } else if (topup.tx_hash === match.txHash && match.confirmations !== null) {
+          } else if (topup.tx_hash && normalizeTxHash(topup.tx_hash) === normalizedHash && match.confirmations !== null) {
             await TopUp.updateOne({ id: topup.id }, { $set: { confirmations: match.confirmations } });
           }
         }
