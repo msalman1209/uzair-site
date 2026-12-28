@@ -253,17 +253,14 @@ hota hai aur connection warm invocations mein reuse hota hai.
 
 ### Auto top-up cron + plan limits (imaandaar baat)
 
-- `vercel.json` mein cron job hai jo har minute
+- `vercel.json` mein cron job **daily** (`"0 0 * * *"`, Hobby-safe) hai jo
   `GET /api/wallet/check-payments` call karta hai (`CRON_SECRET` se
-  protected) taake USDT payment confirm hotay hi user ka balance khud
-  credit ho jaye, chahe wo wallet page par na bhi ho.
+  protected). Auto-credit phir bhi foran hota hai kyunke wallet page khula
+  honay par site khud payment check karti rehti hai; cron sirf us user ke
+  liye hai jo page band karke chala gaya ho.
 - **Per-minute cron sirf Vercel Pro par chalta hai.** Hobby plan par cron
-  sirf din mein aik dafa allowed hai — `* * * * *` schedule ke sath Hobby
-  deployment **fail** ho jayegi ("Hobby accounts are limited to daily cron
-  jobs"). Hobby par ho to `vercel.json` mein schedule `"0 0 * * *"` kar
-  do: auto-credit phir bhi chalega kyunke wallet page khula honay par
-  site khud payment check karti rehti hai; cron sirf us user ke liye hai
-  jo page band karke chala gaya ho.
+  sirf din mein aik dafa allowed hai. Pro par upgrade karo to schedule
+  `"* * * * *"` kar dena.
 - Function `maxDuration` 60s set hai (`vercel.json`); plan ki apni cap
   is se kam ho to wahi lagegi. Provider calls ka apna 10s timeout hai,
   catalog/FX cache per-instance memory mein hai — cold start par pehli

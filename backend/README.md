@@ -184,7 +184,7 @@ default 120) or manual methods stay in the admin queue. The interval
 watcher runs in the standalone backend; on Vercel serverless, wallet-page
 polling triggers throttled checks and Vercel Cron (../vercel.json) calls
 `GET /api/wallet/check-payments` every minute with
-`Authorization: Bearer <CRON_SECRET>` (per-minute cron needs Vercel Pro;
+`Authorization: Bearer <CRON_SECRET>` (daily cron (Hobby-safe; per-minute needs Vercel Pro);
 on Hobby use a daily schedule — see root README). `TOPUP_AUTO_DETECT=0`
 disables auto-credit entirely.
 
@@ -628,7 +628,7 @@ The backend is an Express app, and on Vercel it runs as **one serverless
 function** — no separate server to host. `../api/index.ts` imports the app
 from `src/index.ts` and exports it as the function handler; `../vercel.json`
 rewrites every `/api/*` request (and per-number `/a/<token>` links) to it,
-sets `maxDuration` 60, and registers the per-minute check-payments cron. The frontend (Next.js, same Vercel
+sets `maxDuration` 60, and registers the daily check-payments cron (Hobby-safe). The frontend (Next.js, same Vercel
 project) calls the backend same-origin, so no separate backend URL is needed.
 
 - **Why it works serverlessly:** importing `src/index.ts` has no side
@@ -660,7 +660,7 @@ project) calls the backend same-origin, so no separate backend URL is needed.
   full table + Atlas Network Access note (`0.0.0.0/0`, since serverless IPs
   change) in the root `README.md` → "Deploy on Vercel".
 - **Limits:** `maxDuration` is set to 60s in `../vercel.json` (plan caps
-  still apply; provider requests time out at 10s). Per-minute Vercel Cron
+  still apply; provider requests time out at 10s). Daily Vercel Cron (Hobby-safe; per-minute needs Pro)
   needs the Pro plan — on Hobby the `* * * * *` schedule fails deployment,
   so change it to a daily schedule there (auto-credit still works via
   wallet-page polling). First request after idle pays a cold start.
