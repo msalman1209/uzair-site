@@ -1,0 +1,89 @@
+# nginx server block for NEXTPVA (uzair-site) on a SHARED VPS.
+#
+# SAFETY — read before touching nginx:
+#   * This is a NEW, separate file. It must NEVER overwrite an existing
+#     site's config (a past copy-over wiped certbot SSL on this VPS).
+#   * Install it as its own file and symlink it:
+#       sudo cp deploy/nginx-uzair.conf.example /etc/nginx/sites-available/uzair
+#       sudo nano /etc/nginx/sites-available/uzair   # set your domain below
+#       sudo ln -s /etc/nginx/sites-available/uzair /etc/nginx/sites-enabled/uzair
+#       sudo nginx -t            # MUST pass before reloading
+#       sudo systemctl reload nginx
+#   * `nginx -t` failing = do NOT reload; fix the error first. A reload
+#     with a valid config does not drop other sites.
+#   * SSL afterwards, ONLY for this domain (certbot edits only this block):
+#       sudo certbot --nginx -d your-domain.com -d www.your-domain.com
+#     Take a backup first: sudo cp -a /etc/nginx/sites-available /root/nginx-backup-$(date +%F)
+#
+# Routing: one domain for everything.
+#   /        -> frontend (Next.js, 127.0.0.1:3100)
+#   /api/    -> backend  (Express, 127.0.0.1:4100)
+#   /a/      -> backend  (per-number API links)
+# App ports stay localhost-only; only 80/443 are public.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name your-domain.com www.your-domain.com;
+
+    client_max_body_size 10m;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
+    gzip_min_length 1024;
+
+    # Backend API
+    location = /api {
+        proxy_pass http://127.0.0.1:4100;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:4100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Provider buys/catalog fetches can take a few seconds.
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+
+    # Per-number API links (/a/<token>)
+    location /a/ {
+        proxy_pass http://127.0.0.1:4100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 60s;
+    }
+
+    # Frontend (Next.js)
+    location / {
+        proxy_pass http://127.0.0.1:3100;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    # Next.js static assets: long cache, still proxied to the frontend.
+    location /_next/static/ {
+        proxy_pass http://127.0.0.1:3100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+    }
+}

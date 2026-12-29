@@ -24,6 +24,7 @@ import { logWalletAddressWarnings } from "./services/payments";
 // itself. The standalone server is started by startServer() below, which
 // only runs when this file is the entry point (node dist/index.js / tsx watch).
 const app = express();
+if (config.trustProxy) app.set("trust proxy", 1);
 
 app.use(helmet());
 
@@ -108,8 +109,8 @@ export async function startServer() {
   logWalletAddressWarnings();
   startTopupWatcher();
   console.log(`[backend] Database: MongoDB ${maskMongoUri(config.mongodbUri)}`);
-  app.listen(config.port, () => {
-    console.log(`[backend] NEXTPVA backend listening on http://localhost:${config.port}`);
+  app.listen(config.port, config.host, () => {
+    console.log(`[backend] NEXTPVA backend listening on http://${config.host}:${config.port}`);
     console.log(
       `[backend] SMS provider (global): ${config.smsProviderExplicit ? config.smsProvider : "(not set — per-server defaults)"}`,
     );

@@ -172,6 +172,13 @@ npm run build   # production build (tsc + Next build)
 npm start       # serve the production build
 ```
 
+## Deploy on VPS (PM2 + nginx) — launch ka tareeqa
+
+Poori step-by-step guide: [DEPLOY-VPS.md](DEPLOY-VPS.md) — shared-VPS-safe
+(unique PM2 names `uzair-frontend`/`uzair-backend`, ports 3100/4100
+localhost-only, apni alag nginx file). Vercel Hobby sirf test ke liye hai
+(non-commercial terms), launch VPS par hoga.
+
 ## Deploy on Vercel (frontend + backend, one project)
 
 Poori site **aik hi Vercel project** mein deploy hoti hai — alag backend

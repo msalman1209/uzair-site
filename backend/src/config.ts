@@ -18,6 +18,13 @@ function envNumber(
 
 export const config = {
   port: Number(process.env.PORT || 4000),
+  // Bind address for the standalone server. Default keeps old behaviour
+  // (all interfaces, local dev). On a VPS behind nginx set HOST=127.0.0.1
+  // (ecosystem.config.cjs does) so the backend port is never public.
+  host: process.env.HOST || "0.0.0.0",
+  // Set TRUST_PROXY=1 when running behind nginx (VPS) so req.ip / protocol
+  // come from X-Forwarded-* headers. Leave unset locally / on Vercel.
+  trustProxy: ["1", "true", "yes"].includes((process.env.TRUST_PROXY || "").trim().toLowerCase()),
   jwtSecret:
     process.env.JWT_SECRET ||
     (() => {
